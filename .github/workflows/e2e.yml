@@ -1,0 +1,91 @@
+name: E2E
+
+# End-to-end checks that need no Explorer session. Windows 11's native Explorer tabs can't be driven on a
+# hosted runner, so the Explorer-integrated behaviour is still tested by hand; what runs here is:
+#   harness   - build the DLL, then draw/drive the real tab control and native-tab mirror (skin transparency,
+#               right-click, mirror start-up) and assert on pixels and exceptions
+#   installer - build the installer, install it silently, check it landed, run the same harness against the
+#               *installed* DLL, uninstall, and check it is gone
+
+on:
+  push:
+    branches: [ master, 'experiment/**' ]
+  pull_request:
+    branches: [ master ]
+  workflow_dispatch:
+
+jobs:
+  harness:
+    runs-on: windows-latest
+    steps:
+    - uses: actions/checkout@v7
+    - uses: microsoft/setup-msbuild@v3
+    - uses: nuget/setup-nuget@v4
+      with:
+        nuget-version: 'latest'
+
+    - name: NuGet Restore
+      run: nuget restore "QTTabBar Rebirth.sln"
+
+    - name: Build QTTabBar.dll
+      shell: pwsh
+      run: msbuild "QTTabBar\QTTabBar.csproj" /p:Configuration=Release "/p:SolutionDir=$env:GITHUB_WORKSPACE\"
+
+    - name: Run E2E harness
+      shell: powershell
+      run: powershell -STA -NoProfile -ExecutionPolicy Bypass -File tests\e2e\E2E.ps1 -Dll QTTabBar\bin\Release\QTTabBar.dll
+      # The script exits non-zero on failure, and the step takes that exit code as its own.
+
+  installer:
+    runs-on: windows-latest
+    env:
+      VERSION: '1.6.3.999'
+    steps:
+    - uses: actions/checkout@v7
+    - uses: microsoft/setup-msbuild@v3
+    - uses: nuget/setup-nuget@v4
+      with:
+        nuget-version: 'latest'
+
+    - name: NuGet Restore
+      run: nuget restore "QTTabBar Rebirth.sln"
+
+    - name: Install WiX Toolset v3
+      run: choco install wixtoolset -y
+
+    - name: Build installer
+      shell: pwsh
+      run: .\Installer\Build-Installer.ps1 -Version $env:VERSION
+
+    - name: Install, verify, test the installed DLL, uninstall
+      shell: pwsh
+      run: |
+        $ErrorActionPreference = 'Stop'
+        $exe = "Installer\bin\Release\QTTabBar Setup $env:VERSION.exe"
+        $gac = 'C:\Windows\Microsoft.NET\assembly\GAC_MSIL\QTTabBar'
+        function Wait-Until([scriptblock]$cond, [int]$seconds = 180) {
+          $end = (Get-Date).AddSeconds($seconds)
+          while ((Get-Date) -lt $end) { if (& $cond) { return $true }; Start-Sleep 2 }
+          return $false
+        }
+        $installed = { [bool](Get-ChildItem $gac -Filter "*_$env:VERSION`__*" -ErrorAction SilentlyContinue) }
+
+        # Install. 0 = done, 3010 = done but a restart is pending because a running process held a file.
+        $p = Start-Process $exe '/quiet /norestart' -Wait -PassThru
+        Write-Host "install exit code: $($p.ExitCode)"
+        if ($p.ExitCode -notin 0, 3010) { throw "installer failed with $($p.ExitCode)" }
+        # The bundle exe hands off to an engine process and can return early.
+        if (-not (Wait-Until $installed)) { throw 'QTTabBar.dll never appeared in the GAC' }
+        if (-not (Test-Path 'C:\ProgramData\QTTabBar\QTHookLib64.dll')) { throw 'QTHookLib64.dll was not installed' }
+        Write-Host 'PASS  installed: assembly in the GAC and hook library in place'
+
+        # Run the harness against the installed assembly rather than the build output.
+        $dll = (Get-ChildItem $gac -Recurse -Filter QTTabBar.dll | Where-Object { $_.FullName -like "*_$env:VERSION`__*" } | Select-Object -First 1).FullName
+        powershell -STA -NoProfile -ExecutionPolicy Bypass -File tests\e2e\E2E.ps1 -Dll $dll
+        if ($LASTEXITCODE -ne 0) { throw "E2E checks failed against the installed DLL" }
+
+        # Uninstall and check it is really gone.
+        $p = Start-Process $exe '/uninstall /quiet /norestart' -Wait -PassThru
+        Write-Host "uninstall exit code: $($p.ExitCode)"
+        if (-not (Wait-Until { -not (& $installed) })) { throw 'QTTabBar.dll is still in the GAC after uninstall' }
+        Write-Host 'PASS  uninstalled: assembly removed from the GAC'
