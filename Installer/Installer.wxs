@@ -50,8 +50,9 @@ Language="1033"
                  Compressed="yes"
                  Description="$(var.SkuName) $(var.VersionString)"
                  ReadOnly="yes"/>
-        <!-- LZX ("high") instead of the default mszip: mpv.exe is a 123 MB binary, so the
-             better compression is most of what keeps the download small. -->
+        <!-- LZX ("high") instead of the default mszip: the MSI is small now that the video
+             player (mpv) ships as its own optional pack, but the plugins and the shell
+             extension still compress noticeably better this way. -->
         <Media Id="1" Cabinet="$(var.SkuName).cab" EmbedCab="yes" CompressionLevel="high" />
 		    <!--<Icon Id="QTTabBar.ico" SourceFile="QTTabBar.ico"/>-->
         <WixVariable Id="WixUILicenseRtf" Value="!(loc.GPL_FILE)" />
@@ -296,16 +297,6 @@ Language="1033"
                             </Component>
                         <?endforeach ?>
                     <?endforeach ?>
-                    <!-- Native video player: mpv.exe is a separate program (mpv, GPLv2-or-later),
-                         started by QTTabBar and never linked into it. Its licence and source
-                         offer ship in the same folder. -->
-                    <Directory Id="MediaDir" Name="Media">
-                        <Component Id="MediaMpv" Guid="27af1a85-9a21-4c79-bdeb-d73fd4bd9574" Win64="yes" DisableRegistryReflection="yes">
-                            <File Id="f_mpv" Name="mpv.exe" Source="..\QTTabBar\bin\Release\Media\mpv.exe" KeyPath="yes" />
-                            <File Id="f_mpv_license" Name="mpv-LICENSE.txt" Source="..\QTTabBar\bin\Release\Media\mpv-LICENSE.txt" />
-                            <File Id="f_mpv_notice" Name="mpv-NOTICE.txt" Source="..\QTTabBar\bin\Release\Media\mpv-NOTICE.txt" />
-                        </Component>
-                    </Directory>
                 </Directory>
             </Directory>
         </Directory>
@@ -316,7 +307,6 @@ Language="1033"
             <ComponentRef Id="BandObjectLib" />
             <ComponentRef Id="QTPluginLib" />
             <ComponentRef Id="QTTabBar" />
-            <ComponentRef Id="MediaMpv" />
             <ComponentRef Id="HookLibrary32" />
             <ComponentRef Id="HookLibrary64" />
             <!-- add by qwop -->
