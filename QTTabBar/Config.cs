@@ -455,6 +455,7 @@ namespace QTTabBarLib {
             public List<string> ImageExt         { get; set; }
             public List<string> VideoExt { get; set; }
             public List<string> DocumentExt { get; set; }
+            public double PreviewVideoVolume { get; set; }
             public _Tips() {
                 /*ShowSubDirTips = true;
                  SubDirTipsPreview = true;
@@ -476,6 +477,7 @@ namespace QTTabBarLib {
                 ShowTooltipPreviews = true;  
                 ShowPreviewInfo = true; // 启用文件预览
                 ShowPreviewsWithShift = false; // 默认悬停即可预览
+                PreviewVideoVolume = 1.0; // 视频预览音量 0.0-1.0
                 
                 // 预览的宽高
                 PreviewMaxWidth = 600;
