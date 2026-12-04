@@ -35,5 +35,8 @@ jobs:
           nuget-version: 'latest'
       - name: NuGet Restore
         run: nuget restore $env:Solution_Name
-      - name: Compile solution (fast check)
-        run: msbuild $env:Solution_Name /p:Configuration=Release /p:Platform="Any CPU" /v:minimal /nologo
+      # Only the C# project: the solution also contains the C++ hook projects that target the
+      # VS2010 toolset (v100) and cannot build on a current runner. Those are built by
+      # Installer/Build-Installer.ps1 in its own way for the real installer.
+      - name: Compile QTTabBar (fast check)
+        run: msbuild QTTabBar\QTTabBar.csproj /p:Configuration=Release /p:Platform=AnyCPU /v:minimal /nologo
