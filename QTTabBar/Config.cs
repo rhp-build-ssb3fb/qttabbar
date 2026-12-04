@@ -463,6 +463,15 @@ namespace QTTabBarLib {
             public bool VideoShowTitleBar { get; set; }
             public int VideoSeekStep { get; set; }
             public bool VideoRememberVolume { get; set; }
+            public int VideoStartDelayMs { get; set; }
+            public int PreviewWindowPlacement { get; set; }
+            public int PreviewWindowCorner { get; set; }
+            public int PreviewWindowScreen { get; set; }
+            public int PreviewWindowOffsetX { get; set; }
+            public int PreviewWindowOffsetY { get; set; }
+            public bool PreviewHasLast { get; set; }
+            public int PreviewLastX { get; set; }
+            public int PreviewLastY { get; set; }
             public List<string> DocumentExt { get; set; }
             public _Tips() {
                 /*ShowSubDirTips = true;
@@ -557,6 +566,15 @@ namespace QTTabBarLib {
                 VideoShowTitleBar = true;
                 VideoSeekStep = 5;
                 VideoRememberVolume = true;
+                VideoStartDelayMs = 250;
+                PreviewWindowPlacement = 0;
+                PreviewWindowCorner = 1;
+                PreviewWindowScreen = 0;
+                PreviewWindowOffsetX = 24;
+                PreviewWindowOffsetY = 24;
+                PreviewHasLast = false;
+                PreviewLastX = 0;
+                PreviewLastY = 0;
             }
         }
 

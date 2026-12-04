@@ -34,6 +34,9 @@ namespace QTTabBarLib {
         private readonly Slider volume;
         private readonly TextBlock timeText;
         private readonly DispatcherTimer timer;
+        private readonly DispatcherTimer startTimer;
+        private readonly DispatcherTimer saveTimer;
+        private bool visibleNow;
         private bool updatingSeek;
         private bool updatingVolume;
         private bool dragSeek;
@@ -122,6 +125,12 @@ namespace QTTabBarLib {
                 }
                 UpdateTime();
             };
+            media.MediaFailed += delegate(object s, ExceptionRoutedEventArgs e) {
+                isPlaying = false;
+                UpdatePlayGlyph();
+                timeText.Text = "Cannot play this file";
+                QTUtility2.log("Video preview failed: " + (e.ErrorException != null ? e.ErrorException.Message : "unknown"));
+            };
             media.MediaEnded += delegate {
                 if(Config.Tips.VideoLoop) {
                     media.Position = TimeSpan.Zero;
@@ -162,14 +171,20 @@ namespace QTTabBarLib {
                 Focusable = false
             };
             seek.ValueChanged += delegate {
-                if(!updatingSeek) {
+                if(updatingSeek) return;
+                if(dragSeek) {
+                    // only show the target time while dragging; seek once on release
+                    TimeSpan total = media.NaturalDuration.HasTimeSpan ? media.NaturalDuration.TimeSpan : TimeSpan.Zero;
+                    timeText.Text = FormatTime(TimeSpan.FromSeconds(seek.Value)) + " / " + FormatTime(total);
+                }
+                else {
                     media.Position = TimeSpan.FromSeconds(seek.Value);
                     UpdateTime();
                 }
             };
             seek.PreviewMouseLeftButtonDown += delegate { dragSeek = true; };
-            seek.PreviewMouseLeftButtonUp += delegate { dragSeek = false; };
-            seek.LostMouseCapture += delegate { dragSeek = false; };
+            seek.PreviewMouseLeftButtonUp += delegate { CommitSeek(); };
+            seek.LostMouseCapture += delegate { CommitSeek(); };
             btnMute = MakeButton("\uD83D\uDD0A", "Mute (M)", delegate { ToggleMute(); });
             volume = new Slider {
                 Minimum = 0,
@@ -220,7 +235,7 @@ namespace QTTabBarLib {
             KeyDown += OnPanelKeyDown;
 
             timer = new DispatcherTimer();
-            timer.Interval = TimeSpan.FromMilliseconds(250);
+            timer.Interval = TimeSpan.FromMilliseconds(500);
             timer.Tick += delegate {
                 if(!dragSeek && media.NaturalDuration.HasTimeSpan) {
                     updatingSeek = true;
@@ -233,6 +248,52 @@ namespace QTTabBarLib {
                 }
                 UpdateTime();
             };
+
+            startTimer = new DispatcherTimer();
+            startTimer.Tick += delegate {
+                startTimer.Stop();
+                if(visibleNow) DoStart();
+            };
+            saveTimer = new DispatcherTimer();
+            saveTimer.Interval = TimeSpan.FromSeconds(4);
+            saveTimer.Tick += delegate {
+                saveTimer.Stop();
+                if(visibleNow) {
+                    saveTimer.Start();
+                    return;
+                }
+                SaveConfigNow();
+            };
+        }
+
+        private void SaveConfigNow() {
+            if(!dirty) return;
+            dirty = false;
+            try {
+                ConfigManager.WriteConfig();
+            }
+            catch(Exception e) {
+                QTUtility2.MakeErrorLog(e, "VideoPlayerPanel save config");
+            }
+        }
+
+        private void DoStart() {
+            media.Source = new Uri(path, UriKind.Absolute);
+            media.Play();
+            isPlaying = true;
+            UpdatePlayGlyph();
+            timer.Start();
+        }
+
+        private void CommitSeek() {
+            if(!dragSeek) return;
+            dragSeek = false;
+            media.Position = TimeSpan.FromSeconds(seek.Value);
+            UpdateTime();
+        }
+
+        public void MarkDirty() {
+            dirty = true;
         }
 
         private static Button MakeButton(string glyph, string tip, RoutedEventHandler click) {
@@ -276,26 +337,33 @@ namespace QTTabBarLib {
             updatingSeek = false;
             timeText.Text = "0:00 / 0:00";
             media.Stop();
-            media.Source = new Uri(filePath, UriKind.Absolute);
-            media.Play();
+            visibleNow = true;
             isPlaying = true;
             UpdatePlayGlyph();
-            timer.Start();
             ApplyChrome();
+            // Delay the start: sweeping the pointer over many files must not open a media
+            // pipeline for each of them (this blocked Explorer's UI thread).
+            int delay = Config.Tips.VideoStartDelayMs;
+            startTimer.Stop();
+            if(delay <= 0) {
+                DoStart();
+            }
+            else {
+                startTimer.Interval = TimeSpan.FromMilliseconds(delay);
+                startTimer.Start();
+            }
         }
 
         public void OnHidden() {
+            visibleNow = false;
+            startTimer.Stop();
             timer.Stop();
             menuOpen = false;
             dragSeek = false;
             if(dirty) {
-                dirty = false;
-                try {
-                    ConfigManager.WriteConfig();
-                }
-                catch(Exception e) {
-                    QTUtility2.MakeErrorLog(e, "VideoPlayerPanel save config");
-                }
+                // never write the config while closing: save a few seconds later, when idle
+                saveTimer.Stop();
+                saveTimer.Start();
             }
         }
 
@@ -445,6 +513,35 @@ namespace QTTabBarLib {
             e.Handled = true;
         }
 
+        private static readonly int[] OffsetValues = { 0, 12, 24, 48, 96 };
+
+        private static int OffsetIndex(int px) {
+            int best = 0;
+            for(int i = 0; i < OffsetValues.Length; i++) {
+                if(Math.Abs(OffsetValues[i] - px) < Math.Abs(OffsetValues[best] - px)) best = i;
+            }
+            return best;
+        }
+
+        private MenuItem ChoiceMenu(string header, string[] names, Func<int> get, Action<int> set) {
+            MenuItem parent = new MenuItem { Header = header };
+            int current = get();
+            for(int i = 0; i < names.Length; i++) {
+                int index = i;
+                MenuItem it = new MenuItem { Header = names[i], IsCheckable = true, IsChecked = index == current };
+                it.Click += delegate {
+                    set(index);
+                    dirty = true;
+                    foreach(object o in parent.Items) {
+                        MenuItem other = o as MenuItem;
+                        if(other != null) other.IsChecked = other == it;
+                    }
+                };
+                parent.Items.Add(it);
+            }
+            return parent;
+        }
+
         private MenuItem CheckItem(string header, bool isChecked, Action<bool> apply) {
             MenuItem item = new MenuItem { Header = header, IsCheckable = true, IsChecked = isChecked };
             item.Click += delegate {
@@ -489,6 +586,23 @@ namespace QTTabBarLib {
                 stepMenu.Items.Add(it);
             }
             menu.Items.Add(stepMenu);
+            menu.Items.Add(ChoiceMenu("Window position",
+                new[] { "Next to the pointer", "Fixed corner", "Remember last position (drag title bar)" },
+                () => Config.Tips.PreviewWindowPlacement, v => Config.Tips.PreviewWindowPlacement = v));
+            menu.Items.Add(ChoiceMenu("Fixed corner",
+                new[] { "Top left", "Top right", "Bottom left", "Bottom right" },
+                () => Config.Tips.PreviewWindowCorner, v => Config.Tips.PreviewWindowCorner = v));
+            menu.Items.Add(ChoiceMenu("Screen",
+                new[] { "Screen under the pointer", "Primary screen" },
+                () => Config.Tips.PreviewWindowScreen, v => Config.Tips.PreviewWindowScreen = v));
+            menu.Items.Add(ChoiceMenu("Distance from screen edge",
+                new[] { "0 px", "12 px", "24 px", "48 px", "96 px" },
+                () => OffsetIndex(Config.Tips.PreviewWindowOffsetX),
+                v => {
+                    int px = OffsetValues[v];
+                    Config.Tips.PreviewWindowOffsetX = px;
+                    Config.Tips.PreviewWindowOffsetY = px;
+                }));
             menu.Items.Add(new Separator());
 
             MenuItem open = new MenuItem { Header = "Open in default player" };
