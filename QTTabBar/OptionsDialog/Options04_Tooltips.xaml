@@ -1,4 +1,4 @@
-﻿<?xml version="1.0" encoding="UTF-8"?>
+<?xml version="1.0" encoding="UTF-8"?>
 <!--
     This file is part of QTTabBar, a shell extension for Microsoft
     Windows Explorer.
@@ -188,6 +188,37 @@
                 Min="0"
                 Margin="8,1"
                 Value="{Binding Path=VideoStartDelayMs}"/>
+        </StackPanel>
+        <StackPanel
+            IsEnabled="{Binding Path=IsChecked, ElementName=chkShowTooltipPreviews}"
+            Margin="31,1,0,1"
+            Orientation="Horizontal">
+            <Label
+                Content="Text direction:"
+                Height="16"
+                Padding="0"/>
+            <ComboBox
+                Margin="8,1"
+                SelectedIndex="{Binding Path=PreviewTextDirection}"
+                Width="230">
+                <ComboBoxItem Content="Automatic (per document)"/>
+                <ComboBoxItem Content="Always left to right"/>
+                <ComboBoxItem Content="Always right to left"/>
+            </ComboBox>
+        </StackPanel>
+        <StackPanel
+            IsEnabled="{Binding Path=IsChecked, ElementName=chkShowTooltipPreviews}"
+            Margin="31,1,0,1"
+            Orientation="Horizontal">
+            <Label
+                Content="PDF preview height (% of screen):"
+                Height="16"
+                Padding="0"/>
+            <qt:Spinner
+                Max="100"
+                Min="30"
+                Margin="8,1"
+                Value="{Binding Path=PreviewPdfHeightPercent}"/>
         </StackPanel>
         <StackPanel
             IsEnabled="{Binding Path=IsChecked, ElementName=chkShowTooltipPreviews}"
