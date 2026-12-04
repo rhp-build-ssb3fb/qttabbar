@@ -33,6 +33,8 @@ namespace QTTabBarLib {
     public class ContextMenuOptions : IContextMenu, IShellExtInit {
         private const string KEYNAME = @"Directory\Background\shellex\ContextMenuHandlers\QTTabBar";
         private const uint CMD_OPTIONS = 0;
+        private const uint CMD_PREVIEW = 1;
+        private const uint MF_CHECKED = 0x00000008;
         private const uint MF_STRING = 0x00000000;
         private const uint MF_BYPOSITION = 0x00000400;
         private const uint CMF_DEFAULTONLY = 0x00000001;
@@ -63,7 +65,12 @@ namespace QTTabBarLib {
             // appending, so the item lands in the extensions cluster instead of at the
             // very bottom of the menu.
             PInvoke.InsertMenu(hMenu, indexMenu, MF_BYPOSITION | MF_STRING, (IntPtr)(idCmdFirst + CMD_OPTIONS), "QTTabBar Options");
-            return 1; // Highest command offset used (CMD_OPTIONS) + 1.
+            // Quick on/off for the hover previews, with a tick so the current state is visible
+            // without opening the options dialog.
+            uint previewFlags = MF_BYPOSITION | MF_STRING;
+            if(Config.Tips.ShowTooltipPreviews) previewFlags |= MF_CHECKED;
+            PInvoke.InsertMenu(hMenu, indexMenu + 1, previewFlags, (IntPtr)(idCmdFirst + CMD_PREVIEW), "QTTabBar Preview on hover");
+            return 2; // Highest command offset used (CMD_PREVIEW) + 1.
         }
 
         public int InvokeCommand(ref CMINVOKECOMMANDINFO pici) {
@@ -75,6 +82,12 @@ namespace QTTabBarLib {
             System.Runtime.CompilerServices.RuntimeHelpers.RunClassConstructor(typeof(QTUtility).TypeHandle);
             if((uint)verb == CMD_OPTIONS) {
                 OptionsDialog.Open();
+            }
+            else if((uint)verb == CMD_PREVIEW) {
+                bool enabled = !Config.Tips.ShowTooltipPreviews;
+                Config.Tips.ShowTooltipPreviews = enabled;
+                if(!enabled) ThumbnailTooltipForm.CloseAllOpen();
+                ConfigManager.WriteConfig();
             }
             return 0;
         }

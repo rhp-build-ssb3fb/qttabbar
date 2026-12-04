@@ -412,8 +412,35 @@ namespace QTTabBarLib {
             }
         }
 
+        // Every live preview registers itself so the "Preview on hover" toggle can close the
+        // ones that are already open. Weak references keep a forgotten form from leaking.
+        private static readonly List<WeakReference> openInstances = new List<WeakReference>();
+
+        internal static void CloseAllOpen() {
+            List<ThumbnailTooltipForm> alive = new List<ThumbnailTooltipForm>();
+            lock(openInstances) {
+                for(int i = openInstances.Count - 1; i >= 0; i--) {
+                    ThumbnailTooltipForm form = openInstances[i].Target as ThumbnailTooltipForm;
+                    if(form == null || form.IsDisposed || !form.IsHandleCreated) {
+                        openInstances.RemoveAt(i);
+                    }
+                    else {
+                        alive.Add(form);
+                    }
+                }
+            }
+            foreach(ThumbnailTooltipForm form in alive) {
+                try {
+                    form.BeginInvoke((MethodInvoker)delegate { form.HideToolTip(); });
+                }
+                catch {
+                }
+            }
+        }
+
         public ThumbnailTooltipForm() {
             InitializeComponent();
+            lock(openInstances) { openInstances.Add(new WeakReference(this)); }
             lstPathFailedThumbnail = new List<string>();
             imageCacheStore = new ImageCacheStore(0x80);
             pictureBox1.MouseDown += PictureZoomMouseDown;
