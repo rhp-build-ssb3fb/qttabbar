@@ -134,6 +134,21 @@ namespace QTTabBarLib {
         private int playerState = 0;
         private Rectangle playerRestoreBounds;
         private bool pdfBypassKeepAlive = false;
+        // Pin: while pinned the preview ignores the normal "pointer left" hide and stays open
+        // until the user clicks outside it. The last choice is remembered as the default.
+        private bool previewPinned = false;
+        // Folder preview navigation state: which line is which entry, so a click can go into a
+        // subfolder (in place) or open a file.
+        private bool isFolderPreviewActive;
+        private string folderPreviewPath;
+        private int folderPreviewLineHeight = 16;
+        private int folderPreviewHotLine = -1;
+        private readonly List<int> folderPreviewDirLines = new List<int>();
+        private readonly List<string> folderPreviewDirPaths = new List<string>();
+        private readonly List<int> folderPreviewFileLines = new List<int>();
+        private readonly List<string> folderPreviewFilePaths = new List<string>();
+        private readonly List<string> folderPreviewStack = new List<string>();
+        private Timer pinWatchTimer;
         private DateTime pdfGraceUntil = DateTime.MinValue;
         private System.Windows.Forms.Timer pdfPollTimer;
 
@@ -214,6 +229,7 @@ namespace QTTabBarLib {
                     pdfHost = new PdfPreviewHost(this);
                     pdfHost.ToggleMaximize += PdfToggleMaximize;
                     pdfHost.CloseRequested += PdfCloseRequested;
+                    pdfHost.TogglePin += PreviewTogglePin;
                 }
                 if(!pdfHost.Show(path)) {
                     pdfUnavailable = pdfHost.Failed;
@@ -246,6 +262,10 @@ namespace QTTabBarLib {
         // (to scroll, zoom and search), so a hide request is deferred while the pointer is
         // over the viewer or has only just left it.
         private bool PdfShouldKeepAlive() {
+            if(previewPinned && isShowing && !pdfBypassKeepAlive) {
+                StartPinWatch();
+                return true;
+            }
             bool interactive = isPdfPreviewActive || (isVideoPreviewActive && Config.Tips.VideoPlayerUi);
             if(!interactive || !isShowing || pdfBypassKeepAlive) return false;
             if(isVideoPreviewActive && Config.Tips.VideoStayOpen) return true;
@@ -371,6 +391,7 @@ namespace QTTabBarLib {
         private static extern IntPtr NativeSendMessage(IntPtr hWnd, int msg, IntPtr wParam, IntPtr lParam);
 
         private void PlayerPin(bool on) {
+            SetPinned(on);
             try {
                 // -1 = HWND_TOPMOST, -2 = HWND_NOTOPMOST; keep position, size and activation
                 PInvoke.SetWindowPos(Handle, (IntPtr)(on ? -1 : -2), 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010);
@@ -449,6 +470,10 @@ namespace QTTabBarLib {
             pictureBox1.DoubleClick += PictureZoomDoubleClick;
             pictureBox1.MouseWheel += PictureZoomWheel;
 
+            lblText.MouseMove += FolderPreviewMouseMove;
+            lblText.MouseUp += FolderPreviewMouseUp;
+            lblText.MouseLeave += delegate { if(isFolderPreviewActive) Cursor = Cursors.Default; };
+
             rtbCode = new RichTextBox();
             rtbCode.ReadOnly = true;
             rtbCode.BorderStyle = BorderStyle.None;
@@ -526,6 +551,18 @@ namespace QTTabBarLib {
         /// </summary>
         private void ResetAllPreviewControls()
         {
+            isFolderPreviewActive = false;
+            folderPreviewHotLine = -1;
+            folderPreviewStack.Clear();
+            folderPreviewDirLines.Clear();
+            folderPreviewDirPaths.Clear();
+            folderPreviewFileLines.Clear();
+            folderPreviewFilePaths.Clear();
+            try {
+                Cursor = Cursors.Default;
+            }
+            catch {
+            }
             StopPdfPreview();
             // 停止视频
             StopVideoPreview();
@@ -673,6 +710,9 @@ namespace QTTabBarLib {
         private bool CreateThumbnail(string path, ref Size formSize) {
             // ✅ 关键修复：每次创建缩略图前，彻底重置所有控件状态
             ResetAllPreviewControls();
+            previewPinned = Config.Tips.PreviewPinned;
+            if(previewPinned) StartPinWatch();
+            if(pdfHost != null) pdfHost.SetPinned(previewPinned);
 
             string ext = Path.GetExtension(path).ToLower();
             QTUtility2.log("Preview CreateThumbnail path=" + path + " ext=" + ext);
@@ -1369,62 +1409,87 @@ namespace QTTabBarLib {
         }
 
         // ---- folder preview -------------------------------------------------------------
-        // Hovering a folder lists what is inside it instead of showing nothing. Folders come
-        // first, then files, each with a size; the list is capped so a folder with 10,000
-        // items cannot stall the hover.
+        // Hovering a folder lists what is inside it. Clicking a folder in the list goes into it
+        // in place (with ".." to come back out), clicking a file opens it. Folders come first,
+        // then files, each with a size; the list is capped so a huge folder cannot stall.
         private bool CreateFolderPreview(string path, ref Size formSize) {
             if(!Config.Tips.ShowFolderPreviews) return false;
             string content;
             try {
-                content = GetCachedDerivedText(path, delegate { return ListFolder(path); });
+                content = BuildFolderListing(path);
             }
             catch(Exception e) {
                 QTUtility2.MakeErrorLog(e, "Preview folder listing");
                 return false;
             }
             if(string.IsNullOrEmpty(content)) return false;
-            return ShowTextBlock(content, ref formSize);
+            isFolderPreviewActive = true;
+            folderPreviewPath = path;
+            if(!ShowTextBlock(content, ref formSize)) return false;
+            try {
+                folderPreviewLineHeight = Math.Max(10, TextRenderer.MeasureText("Wg", lblText.Font).Height);
+            }
+            catch {
+                folderPreviewLineHeight = 16;
+            }
+            return true;
         }
 
-        private static string ListFolder(string path) {
+        private string BuildFolderListing(string path) {
+            folderPreviewDirLines.Clear();
+            folderPreviewDirPaths.Clear();
+            folderPreviewFileLines.Clear();
+            folderPreviewFilePaths.Clear();
             List<string> dirs = new List<string>();
             List<string> files = new List<string>();
             try {
                 foreach(string d in Directory.GetDirectories(path)) {
-                    dirs.Add(Path.GetFileName(d));
+                    dirs.Add(d);
                 }
                 foreach(string f in Directory.GetFiles(path)) {
-                    files.Add(Path.GetFileName(f));
+                    files.Add(f);
                 }
             }
             catch(Exception e) {
                 QTUtility2.MakeErrorLog(e, "Preview folder enumerate");
                 return null;
             }
-            dirs.Sort(StringComparer.CurrentCultureIgnoreCase);
-            files.Sort(StringComparer.CurrentCultureIgnoreCase);
+            dirs.Sort((a, b) => string.Compare(Path.GetFileName(a), Path.GetFileName(b), StringComparison.CurrentCultureIgnoreCase));
+            files.Sort((a, b) => string.Compare(Path.GetFileName(a), Path.GetFileName(b), StringComparison.CurrentCultureIgnoreCase));
             int max = Math.Max(5, Config.Tips.FolderPreviewMaxItems);
             StringBuilder sb = new StringBuilder();
             string name = Path.GetFileName(path.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
             if(string.IsNullOrEmpty(name)) name = path;
             sb.AppendLine(name);
             sb.AppendLine(dirs.Count + " folders, " + files.Count + " files");
-            sb.AppendLine();
+            int line = 2;
+            if(folderPreviewStack.Count > 0) {
+                sb.AppendLine("..");
+                folderPreviewDirLines.Add(line);
+                folderPreviewDirPaths.Add("..");
+                line++;
+            }
             int shown = 0;
             foreach(string d in dirs) {
                 if(shown >= max) break;
-                sb.AppendLine("[dir]  " + d);
+                sb.AppendLine("[dir]  " + Path.GetFileName(d));
+                folderPreviewDirLines.Add(line);
+                folderPreviewDirPaths.Add(d);
+                line++;
                 shown++;
             }
             foreach(string f in files) {
                 if(shown >= max) break;
                 long length = 0;
                 try {
-                    length = new FileInfo(Path.Combine(path, f)).Length;
+                    length = new FileInfo(f).Length;
                 }
                 catch {
                 }
-                sb.AppendLine("       " + f + "   " + FormatSize(length));
+                sb.AppendLine("       " + Path.GetFileName(f) + "   " + FormatSize(length));
+                folderPreviewFileLines.Add(line);
+                folderPreviewFilePaths.Add(f);
+                line++;
                 shown++;
             }
             int total = dirs.Count + files.Count;
@@ -1432,6 +1497,79 @@ namespace QTTabBarLib {
                 sb.AppendLine("... " + (total - shown) + " more");
             }
             return sb.ToString();
+        }
+
+        private string FolderPreviewPathAtLine(int line) {
+            for(int i = 0; i < folderPreviewDirLines.Count; i++) {
+                if(folderPreviewDirLines[i] == line) return folderPreviewDirPaths[i];
+            }
+            return null;
+        }
+
+        private string FolderPreviewFileAtLine(int line) {
+            for(int i = 0; i < folderPreviewFileLines.Count; i++) {
+                if(folderPreviewFileLines[i] == line) return folderPreviewFilePaths[i];
+            }
+            return null;
+        }
+
+        private int FolderPreviewLineFromPoint(Point point) {
+            if(folderPreviewLineHeight <= 0) return -1;
+            int y = point.Y - lblText.Padding.Top;
+            if(y < 0) return -1;
+            return y / folderPreviewLineHeight;
+        }
+
+        private void FolderPreviewMouseMove(object sender, MouseEventArgs e) {
+            if(!isFolderPreviewActive) return;
+            int line = FolderPreviewLineFromPoint(e.Location);
+            folderPreviewHotLine = line;
+            Cursor = FolderPreviewPathAtLine(line) != null ? Cursors.Hand : Cursors.Default;
+        }
+
+        private void FolderPreviewMouseUp(object sender, MouseEventArgs e) {
+            if(!isFolderPreviewActive || e.Button != MouseButtons.Left) return;
+            int line = FolderPreviewLineFromPoint(e.Location);
+            string dir = FolderPreviewPathAtLine(line);
+            if(dir != null) {
+                NavigateFolderPreview(dir);
+                return;
+            }
+            string file = FolderPreviewFileAtLine(line);
+            if(file != null) {
+                try {
+                    System.Diagnostics.Process.Start(file);
+                }
+                catch(Exception ex) {
+                    QTUtility2.MakeErrorLog(ex, "Preview open file");
+                }
+            }
+        }
+
+        private void NavigateFolderPreview(string dir) {
+            string target;
+            if(dir == "..") {
+                if(folderPreviewStack.Count == 0) return;
+                target = folderPreviewStack[folderPreviewStack.Count - 1];
+                folderPreviewStack.RemoveAt(folderPreviewStack.Count - 1);
+            }
+            else {
+                folderPreviewStack.Add(folderPreviewPath);
+                target = dir;
+            }
+            Size size = new Size(Width, Height);
+            isFolderPreviewActive = false;
+            if(!CreateFolderPreview(target, ref size)) {
+                // Nothing readable in there: stay where we were.
+                isFolderPreviewActive = true;
+                return;
+            }
+            Rectangle work = Screen.FromPoint(Control.MousePosition).WorkingArea;
+            int width = Math.Max(200, Math.Min(size.Width + 8, work.Width));
+            int height = Math.Max(120, Math.Min(size.Height + 8, work.Height));
+            ClientSize = new Size(width, height);
+            if(Right > work.Right) Left = Math.Max(work.Left, work.Right - Width);
+            if(Bottom > work.Bottom) Top = Math.Max(work.Top, work.Bottom - Height);
         }
 
         private bool CreateArchivePreview(string path, ref Size formSize) {
@@ -3368,6 +3506,56 @@ namespace QTTabBarLib {
         // opens at the same size; the edges below are live only while a PDF is showing.
         private static int lastPdfWidth;
         private static int lastPdfHeight;
+
+        private void StartPinWatch() {
+            if(pinWatchTimer == null) {
+                pinWatchTimer = new Timer();
+                pinWatchTimer.Interval = 150;
+                pinWatchTimer.Tick += PinWatchTick;
+            }
+            pinWatchTimer.Start();
+        }
+
+        [System.Runtime.InteropServices.DllImport("user32.dll")]
+        private static extern short GetAsyncKeyState(int vKey);
+
+        // Pinned previews close when the user clicks outside them, not when the pointer leaves.
+        private void PinWatchTick(object sender, EventArgs e) {
+            if(!previewPinned || !isShowing) {
+                if(pinWatchTimer != null) pinWatchTimer.Stop();
+                return;
+            }
+            if(Bounds.Contains(Control.MousePosition)) return;
+            bool leftDown = (GetAsyncKeyState(0x01) & 0x8000) != 0;
+            bool rightDown = (GetAsyncKeyState(0x02) & 0x8000) != 0;
+            if(!leftDown && !rightDown) return;
+            SetPinned(false);
+            pdfBypassKeepAlive = true;
+            try {
+                HideToolTip();
+            }
+            finally {
+                pdfBypassKeepAlive = false;
+            }
+        }
+
+        private void SetPinned(bool on) {
+            previewPinned = on;
+            Config.Tips.PreviewPinned = on;
+            if(on) StartPinWatch();
+            else if(pinWatchTimer != null) pinWatchTimer.Stop();
+            if(pdfHost != null) pdfHost.SetPinned(on);
+            try {
+                ConfigManager.WriteConfig();
+            }
+            catch(Exception e) {
+                QTUtility2.MakeErrorLog(e, "Preview pin config");
+            }
+        }
+
+        private void PreviewTogglePin() {
+            SetPinned(!previewPinned);
+        }
 
         // The mouse's side buttons seek in the preview: back button rewinds, forward button
         // jumps ahead by the configured step. mpv gets an absolute seek command, the WPF player

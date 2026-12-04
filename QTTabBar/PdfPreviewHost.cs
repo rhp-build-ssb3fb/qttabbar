@@ -19,6 +19,7 @@ namespace QTTabBarLib {
         private Panel titleBar;
         private Label titleLabel;
         private Button btnMax;
+        private Button btnPin;
         private Button btnClose;
         private string pendingUri;
         private bool coreReady;
@@ -75,6 +76,7 @@ namespace QTTabBarLib {
 
         /// <summary>Raised by the title bar's maximize/restore button.</summary>
         public event Action ToggleMaximize;
+        public event Action TogglePin;
 
         /// <summary>Raised by the title bar's close button.</summary>
         public event Action CloseRequested;
@@ -125,6 +127,10 @@ namespace QTTabBarLib {
             }
         }
 
+        public void SetPinned(bool on) {
+            if(btnPin != null) btnPin.Text = on ? "\u2605" : "\u2606";
+        }
+
         private static Button MakeTitleButton(string glyph, EventHandler click) {
             Button b = new Button();
             b.Text = glyph;
@@ -157,8 +163,11 @@ namespace QTTabBarLib {
             titleBar.Controls.Add(titleLabel);
             btnClose = MakeTitleButton("\u2715", delegate { if(CloseRequested != null) CloseRequested(); });
             btnMax = MakeTitleButton("\u2610", delegate { if(ToggleMaximize != null) ToggleMaximize(); });
+            btnPin = MakeTitleButton("\u2606", delegate { if(TogglePin != null) TogglePin(); });
+            btnPin.ToolTipText = "Keep this preview open (click outside to close)";
             titleBar.Controls.Add(btnClose);
             titleBar.Controls.Add(btnMax);
+            titleBar.Controls.Add(btnPin);
             parent.Controls.Add(titleBar);
             titleBar.BringToFront();
         }

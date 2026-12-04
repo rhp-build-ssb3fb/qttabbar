@@ -460,6 +460,7 @@ namespace QTTabBarLib {
             public int PreviewPdfHeightPercent { get; set; }
             public bool PreviewPdf { get; set; }
             public bool ShowFolderPreviews { get; set; }
+            public bool PreviewPinned { get; set; }
             public int FolderPreviewMaxItems { get; set; }
             public bool PreviewAllExtensions { get; set; }
             public bool VideoPlayerUi { get; set; }
@@ -570,6 +571,7 @@ namespace QTTabBarLib {
                 PreviewPdfHeightPercent = 92;
                 PreviewPdf = true;
                 ShowFolderPreviews = true;
+                PreviewPinned = false;
                 FolderPreviewMaxItems = 40;
                 PreviewAllExtensions = false;
                 VideoPlayerUi = true;
