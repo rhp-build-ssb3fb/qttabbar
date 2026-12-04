@@ -16,7 +16,10 @@
 //    along with QTTabBar.  If not, see <http://www.gnu.org/licenses/>.
 
 using System;
+using System.Collections.Generic;
+using System.Linq;
 using System.Runtime.InteropServices;
+using System.Text;
 using Microsoft.Win32;
 using QTTabBarLib.Interop;
 using SHDocVw;
@@ -34,6 +37,13 @@ namespace QTTabBarLib {
         private const string KEYNAME = @"Directory\Background\shellex\ContextMenuHandlers\QTTabBar";
         private const uint CMD_OPTIONS = 0;
         private const uint CMD_PREVIEW = 1;
+        private const uint CMD_PIN_FOLDER = 2;
+        private const uint CMD_UNPIN_FOLDER = 3;
+        // Bookmark entries get CMD_BOOKMARK_BASE + position so one extension can offer a whole
+        // list without registering a command per item.
+        private const uint CMD_BOOKMARK_BASE = 16;
+        private const int MAX_BOOKMARKS_SHOWN = 15;
+        private const uint MF_SEPARATOR = 0x00000800;
         private const uint MF_CHECKED = 0x00000008;
         private const uint MF_STRING = 0x00000000;
         private const uint MF_BYPOSITION = 0x00000400;
@@ -59,6 +69,8 @@ namespace QTTabBarLib {
             }
         }
 
+        private string folderPath;
+
         public int QueryContextMenu(IntPtr hMenu, uint indexMenu, uint idCmdFirst, uint idCmdLast, uint uFlags) {
             if((uFlags & CMF_DEFAULTONLY) != 0) return 0;
             // Insert at indexMenu (like the other classic shell extensions) instead of
@@ -70,7 +82,28 @@ namespace QTTabBarLib {
             uint previewFlags = MF_BYPOSITION | MF_STRING;
             if(Config.Tips.ShowTooltipPreviews) previewFlags |= MF_CHECKED;
             PInvoke.InsertMenu(hMenu, indexMenu + 1, previewFlags, (IntPtr)(idCmdFirst + CMD_PREVIEW), "QTTabBar Preview on hover");
-            return 2; // Highest command offset used (CMD_PREVIEW) + 1.
+
+            // Bookmarks: pin this folder, unpin it, and jump to anything already pinned.
+            uint next = indexMenu + 2;
+            PInvoke.InsertMenu(hMenu, next++, MF_BYPOSITION | MF_SEPARATOR, IntPtr.Zero, null);
+            List<string> bookmarks = Config.Misc.Bookmarks ?? new List<string>();
+            bool pinned = folderPath != null && bookmarks.Any(b => string.Equals(b, folderPath, StringComparison.OrdinalIgnoreCase));
+            if(pinned) {
+                PInvoke.InsertMenu(hMenu, next++, MF_BYPOSITION | MF_STRING, (IntPtr)(idCmdFirst + CMD_UNPIN_FOLDER), "QTTabBar Remove this folder from bookmarks");
+            }
+            else {
+                PInvoke.InsertMenu(hMenu, next++, MF_BYPOSITION | MF_STRING, (IntPtr)(idCmdFirst + CMD_PIN_FOLDER), "QTTabBar Pin this folder to bookmarks");
+            }
+            uint highest = CMD_UNPIN_FOLDER;
+            int shown = 0;
+            foreach(string bookmark in bookmarks) {
+                if(shown >= MAX_BOOKMARKS_SHOWN) break;
+                string label = "QTTabBar \u2605 " + bookmark;
+                PInvoke.InsertMenu(hMenu, next++, MF_BYPOSITION | MF_STRING, (IntPtr)(idCmdFirst + CMD_BOOKMARK_BASE + (uint)shown), label);
+                highest = CMD_BOOKMARK_BASE + (uint)shown;
+                shown++;
+            }
+            return (int)highest + 1; // Highest command offset used + 1.
         }
 
         public int InvokeCommand(ref CMINVOKECOMMANDINFO pici) {
@@ -82,6 +115,35 @@ namespace QTTabBarLib {
             System.Runtime.CompilerServices.RuntimeHelpers.RunClassConstructor(typeof(QTUtility).TypeHandle);
             if((uint)verb == CMD_OPTIONS) {
                 OptionsDialog.Open();
+            }
+            else if((uint)verb == CMD_PIN_FOLDER) {
+                if(!string.IsNullOrEmpty(folderPath)) {
+                    List<string> list = Config.Misc.Bookmarks ?? (Config.Misc.Bookmarks = new List<string>());
+                    if(!list.Any(b => string.Equals(b, folderPath, StringComparison.OrdinalIgnoreCase))) {
+                        list.Add(folderPath);
+                        ConfigManager.WriteConfig();
+                    }
+                }
+            }
+            else if((uint)verb == CMD_UNPIN_FOLDER) {
+                if(!string.IsNullOrEmpty(folderPath)) {
+                    List<string> list = Config.Misc.Bookmarks;
+                    if(list != null && list.RemoveAll(b => string.Equals(b, folderPath, StringComparison.OrdinalIgnoreCase)) > 0) {
+                        ConfigManager.WriteConfig();
+                    }
+                }
+            }
+            else if((uint)verb >= CMD_BOOKMARK_BASE) {
+                int position = (int)((uint)verb - CMD_BOOKMARK_BASE);
+                List<string> list = Config.Misc.Bookmarks;
+                if(list != null && position >= 0 && position < list.Count) {
+                    try {
+                        System.Diagnostics.Process.Start(list[position]);
+                    }
+                    catch(Exception e) {
+                        QTUtility2.MakeErrorLog(e, "Open bookmark");
+                    }
+                }
             }
             else if((uint)verb == CMD_PREVIEW) {
                 bool enabled = !Config.Tips.ShowTooltipPreviews;
@@ -123,6 +185,17 @@ namespace QTTabBarLib {
         }
 
         public void Initialize(IntPtr pidlFolder, IntPtr pDataObj, IntPtr hKeyProgID) {
+            try {
+                if(pidlFolder != IntPtr.Zero) {
+                    StringBuilder path = new StringBuilder(260);
+                    if(PInvoke.SHGetPathFromIDList(pidlFolder, path)) {
+                        folderPath = path.ToString();
+                    }
+                }
+            }
+            catch(Exception e) {
+                QTUtility2.MakeErrorLog(e, "ContextMenuOptions.Initialize");
+            }
         }
     }
 }

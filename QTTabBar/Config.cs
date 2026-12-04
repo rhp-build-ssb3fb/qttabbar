@@ -604,6 +604,8 @@ namespace QTTabBarLib {
             public bool AutoUpdate               { get; set; }
             public bool SoundBox { get; set; }
             public bool EnableLog { get; set; }
+            // Folders pinned from Explorer's context menu; the bookmarks list reads this.
+            public List<string> Bookmarks { get; set; }
 
             public _Misc() {
                 TaskbarThumbnails = false;
@@ -617,6 +619,7 @@ namespace QTTabBarLib {
                 SoundBox = false;
                 // 默认不启用日志功能 
                 EnableLog = false;
+                Bookmarks = new List<string>();
             }
         }
 
