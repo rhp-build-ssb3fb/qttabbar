@@ -294,6 +294,16 @@ Language="1033"
                             </Component>
                         <?endforeach ?>
                     <?endforeach ?>
+                    <!-- Native video player: mpv.exe is a separate program (mpv, GPLv2-or-later),
+                         started by QTTabBar and never linked into it. Its licence and source
+                         offer ship in the same folder. -->
+                    <Directory Id="MediaDir" Name="Media">
+                        <Component Id="MediaMpv" Guid="27af1a85-9a21-4c79-bdeb-d73fd4bd9574" Win64="yes" DisableRegistryReflection="yes">
+                            <File Id="f_mpv" Name="mpv.exe" Source="..\QTTabBar\bin\Release\Media\mpv.exe" KeyPath="yes" />
+                            <File Id="f_mpv_license" Name="mpv-LICENSE.txt" Source="..\QTTabBar\bin\Release\Media\mpv-LICENSE.txt" />
+                            <File Id="f_mpv_notice" Name="mpv-NOTICE.txt" Source="..\QTTabBar\bin\Release\Media\mpv-NOTICE.txt" />
+                        </Component>
+                    </Directory>
                 </Directory>
             </Directory>
         </Directory>
@@ -304,6 +314,7 @@ Language="1033"
             <ComponentRef Id="BandObjectLib" />
             <ComponentRef Id="QTPluginLib" />
             <ComponentRef Id="QTTabBar" />
+            <ComponentRef Id="MediaMpv" />
             <ComponentRef Id="HookLibrary32" />
             <ComponentRef Id="HookLibrary64" />
             <!-- add by qwop -->
