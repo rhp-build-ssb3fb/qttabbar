@@ -174,10 +174,10 @@ namespace QTTabBarLib {
             if(!interactive || !isShowing || pdfBypassKeepAlive) return false;
             if(isVideoPreviewActive && Config.Tips.VideoStayOpen) return true;
             if(PdfPointerInside()) {
-                pdfGraceUntil = DateTime.UtcNow.AddMilliseconds(900);
+                pdfGraceUntil = DateTime.UtcNow.AddMilliseconds(PdfGraceMs());
             }
             else if(pdfGraceUntil == DateTime.MinValue) {
-                pdfGraceUntil = DateTime.UtcNow.AddMilliseconds(900);
+                pdfGraceUntil = DateTime.UtcNow.AddMilliseconds(PdfGraceMs());
             }
             else if(DateTime.UtcNow >= pdfGraceUntil) {
                 return false;
@@ -188,6 +188,65 @@ namespace QTTabBarLib {
                 pdfPollTimer.Tick += PdfPollTick;
             }
             pdfPollTimer.Start();
+            return true;
+        }
+
+        private static int PdfGraceMs() {
+            return Config.Tips.PreviewWindowPlacement == 0 ? 900 : 2500;
+        }
+
+        // Custom window position for the PDF viewer and the video player window.
+        // Mode 0 keeps the original behaviour (next to the pointer).
+        private bool TryGetCustomPlacement(Size size, Point cursor, out Point result) {
+            result = Point.Empty;
+            if(!(isPdfPreviewActive || isVideoPreviewActive)) return false;
+            int mode = Config.Tips.PreviewWindowPlacement;
+            if(mode == 0) return false;
+            Screen scr = Config.Tips.PreviewWindowScreen == 1 ? Screen.PrimaryScreen : Screen.FromPoint(cursor);
+            Rectangle wa = scr.WorkingArea;
+            int mx = Math.Max(0, Config.Tips.PreviewWindowOffsetX);
+            int my = Math.Max(0, Config.Tips.PreviewWindowOffsetY);
+            int x;
+            int y;
+            bool placed = false;
+            x = wa.Left + mx;
+            y = wa.Top + my;
+            if(mode == 2 && Config.Tips.PreviewHasLast) {
+                Point last = new Point(Config.Tips.PreviewLastX, Config.Tips.PreviewLastY);
+                Rectangle probe = new Rectangle(last, new Size(Math.Min(size.Width, 64), Math.Min(size.Height, 64)));
+                foreach(Screen s in Screen.AllScreens) {
+                    if(s.WorkingArea.IntersectsWith(probe)) {
+                        wa = s.WorkingArea;
+                        x = last.X;
+                        y = last.Y;
+                        placed = true;
+                        break;
+                    }
+                }
+            }
+            if(!placed) {
+                switch(Config.Tips.PreviewWindowCorner) {
+                    case 0:
+                        x = wa.Left + mx;
+                        y = wa.Top + my;
+                        break;
+                    case 2:
+                        x = wa.Left + mx;
+                        y = wa.Bottom - size.Height - my;
+                        break;
+                    case 3:
+                        x = wa.Right - size.Width - mx;
+                        y = wa.Bottom - size.Height - my;
+                        break;
+                    default:
+                        x = wa.Right - size.Width - mx;
+                        y = wa.Top + my;
+                        break;
+                }
+            }
+            x = Math.Max(wa.Left, Math.Min(x, wa.Right - size.Width));
+            y = Math.Max(wa.Top, Math.Min(y, wa.Bottom - size.Height));
+            result = new Point(x, y);
             return true;
         }
 
@@ -238,6 +297,12 @@ namespace QTTabBarLib {
         private void PlayerDrag() {
             NativeReleaseCapture();
             NativeSendMessage(Handle, 0xA1, (IntPtr)2, IntPtr.Zero);
+            if(Config.Tips.PreviewWindowPlacement == 2 && playerState == 0) {
+                Config.Tips.PreviewHasLast = true;
+                Config.Tips.PreviewLastX = Bounds.X;
+                Config.Tips.PreviewLastY = Bounds.Y;
+                videoPanel.MarkDirty();
+            }
         }
 
         private void PdfPollTick(object sender, EventArgs e) {
@@ -246,7 +311,7 @@ namespace QTTabBarLib {
                 return;
             }
             if(PdfPointerInside()) {
-                pdfGraceUntil = DateTime.UtcNow.AddMilliseconds(900);
+                pdfGraceUntil = DateTime.UtcNow.AddMilliseconds(PdfGraceMs());
                 return;
             }
             if(DateTime.UtcNow < pdfGraceUntil) return;
@@ -745,7 +810,7 @@ namespace QTTabBarLib {
             videoPlayer = new System.Windows.Controls.MediaElement();
             videoPlayer.LoadedBehavior = System.Windows.Controls.MediaState.Manual;
             videoPlayer.UnloadedBehavior = System.Windows.Controls.MediaState.Manual;
-            videoPlayer.ScrubbingEnabled = true;
+            videoPlayer.ScrubbingEnabled = false;
 
 
             videoHost = new ElementHost();
@@ -1952,6 +2017,16 @@ namespace QTTabBarLib {
             Size formSize = new Size(0x100, 0x80);
             if(!CreateThumbnail(path, ref formSize)) {
                 return false;
+            }
+            Point customPos;
+            if(TryGetCustomPlacement(formSize, pnt, out customPos)) {
+                isShowing = true;
+                PInvoke.SetWindowPos(Handle, (IntPtr)(-1), customPos.X, customPos.Y, formSize.Width, formSize.Height, 0x10);
+                PInvoke.ShowWindow(Handle, 4);
+                if(ThumbnailVisibleChanged != null) {
+                    ThumbnailVisibleChanged(this, new QEventArgs(ArrowDirection.Up));
+                }
+                return true;
             }
             Rectangle workingArea = Screen.FromPoint(pnt).WorkingArea;
             int num = ((formSize.Width + pnt.X) - workingArea.Right) + 8;
