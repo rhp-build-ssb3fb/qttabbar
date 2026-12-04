@@ -1,5 +1,6 @@
 # Changelog
 
+- [1.6.4.21 (2026)](https://github.com/rhp-build-ssb3fb/qttabbar/releases/tag/rhp-all-164-v2) List 7z/RAR/BZ2/XZ archive contents (SharpCompress embedded in QTTabBar.dll), bookmarks bar above the option buttons, nested folder preview you can walk into, pinned preview that closes on a click outside, mouse side-button seek; mpv moves to a separate download so the main installer stays small
 - [1.5.9 (2026)](https://github.com/niklas2233/qttabbar/releases/tag/v1.5.9) Fix Windows 11 double-click to go up a level (broke after long Explorer sessions), Back button jumping to Home instead of stepping back, and mouse back/forward (X1/X2) side buttons
 - [1.5.7 (2026)](https://github.com/niklas2233/qttabbar/releases/tag/v1.5.7) Fix back/forward and double-click on Windows 11 native tabs; register the ContextMenuOptions handler
 - [1.5.6.2 (2026)](https://github.com/niklas2233/qttabbar/releases/tag/v1.5.6.2) Upgrade to .NET 4.8; fix options dialog crash and empty window; bars disabled by default; installer restarts Explorer correctly
