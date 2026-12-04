@@ -8,12 +8,15 @@ on:
 
 jobs:
   build-installer:
+    # A push only builds when its commit message carries the [release] marker, so ordinary
+    # feature commits do not publish a release; workflow_dispatch always builds.
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[release]')
     runs-on: windows-latest
     permissions:
       contents: write
     env:
       Solution_Name: 'QTTabBar Rebirth.sln'
-      VERSION: '1.6.4.20'
+      VERSION: '1.6.4.21'
       WV2_VERSION: '1.0.2210.55'
       MPV_RELEASE: '20261204'
       MPV_ASSET: 'mpv-x86_64-20261204-git-97f1d50712.7z'
@@ -70,6 +73,27 @@ jobs:
           )
           Set-Content -Path "QTTabBar\bin\Release\Media\mpv-NOTICE.txt" -Value $notice -Encoding UTF8
           Get-ChildItem "QTTabBar\bin\Release\Media" | Select-Object Name, Length
+      - name: Fetch SharpCompress (MIT, embedded in the DLL)
+        shell: pwsh
+        run: |
+          $v = "0.32.2"
+          Invoke-WebRequest "https://api.nuget.org/v3-flatcontainer/sharpcompress/$v/sharpcompress.$v.nupkg" -OutFile sc.zip
+          Expand-Archive sc.zip -DestinationPath sc -Force
+          Copy-Item "sc\lib\net461\SharpCompress.dll" "QTTabBar\Resources\SharpCompress.dll"
+          New-Item -ItemType Directory -Force -Path "QTTabBar\bin\Release\Media" | Out-Null
+          Copy-Item "sc\LICENSE.txt" "QTTabBar\bin\Release\Media\SharpCompress-LICENSE.txt"
+          $scNotice = @(
+            "SharpCompress - compression library",
+            "",
+            "QTTabBar embeds SharpCompress inside QTTabBar.dll to list the contents of 7z, RAR,",
+            "BZ2 and XZ archives in the hover preview. SharpCompress is licensed under the MIT",
+            "licence; the full text is in SharpCompress-LICENSE.txt next to this file.",
+            "",
+            "SharpCompress source: https://github.com/adamhathcock/sharpcompress",
+            "Version used here: 0.32.2"
+          )
+          Set-Content -Path "QTTabBar\bin\Release\Media\SharpCompress-NOTICE.txt" -Value $scNotice -Encoding UTF8
+          Get-ChildItem "QTTabBar\Resources\SharpCompress.dll" | Select-Object Name, Length
       - name: Setup MSBuild
         uses: microsoft/setup-msbuild@v3
       - name: Setup NuGet
@@ -86,8 +110,8 @@ jobs:
       - name: Publish release
         uses: softprops/action-gh-release@v3
         with:
-          tag_name: rhp-all-164-v1
-          name: QTTabBar 1.6.4.20 - one build with the whole preview queue
+          tag_name: rhp-all-164-v2
+          name: QTTabBar 1.6.4.21 - 7z/RAR listing and the rest of the queue
           body: |
             Based on QTTabBar 1.6.4, keeping the sound fix, the PDF viewer, the native mpv player,
             the modern player controls and every preview format already shipped in 1.6.4.1-1.6.4.13.

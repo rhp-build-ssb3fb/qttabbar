@@ -27,6 +27,14 @@ jobs:
           Copy-Item wv2\runtimes\win-x64\native\WebView2Loader.dll QTTabBar\Resources\WebView2Loader_x64.dll
           Copy-Item wv2\runtimes\win-x86\native\WebView2Loader.dll QTTabBar\Resources\WebView2Loader_x86.dll
           Get-ChildItem QTTabBar\Resources\*WebView2* | Select-Object Name, Length
+      - name: Fetch SharpCompress (MIT, embedded in the DLL)
+        shell: pwsh
+        run: |
+          $v = "0.32.2"
+          Invoke-WebRequest "https://api.nuget.org/v3-flatcontainer/sharpcompress/$v/sharpcompress.$v.nupkg" -OutFile sc.zip
+          Expand-Archive sc.zip -DestinationPath sc -Force
+          Copy-Item "sc\lib\net461\SharpCompress.dll" "QTTabBar\Resources\SharpCompress.dll"
+          Get-ChildItem "QTTabBar\Resources\SharpCompress.dll" | Select-Object Name, Length
       - name: Setup MSBuild
         uses: microsoft/setup-msbuild@v3
       - name: Setup NuGet
