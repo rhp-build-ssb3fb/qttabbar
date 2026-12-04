@@ -421,6 +421,10 @@ namespace QTTabBarLib {
             string ext = Path.GetExtension(path).ToLower();
             QTUtility2.log("Preview CreateThumbnail path=" + path + " ext=" + ext);
 
+            if(ExtIsZip(ext)) {
+                return CreateArchivePreview(path, ref formSize);
+            }
+
             // ================= 新增：视频预览逻辑 =================
             // ================= 视频预览逻辑 =================
             if (ExtIsPdf(ext))
@@ -657,6 +661,10 @@ namespace QTTabBarLib {
                         content = EMPTYFILE;
                     }
 
+                    if(ExtIsMarkdown(ext)) {
+                        content = RenderMarkdown(content);
+                    }
+
                     Color normalColor = QTUtility.InNightMode ? Color.White : SystemColors.InfoText;
                     Color emptyColor = QTUtility.InNightMode ? Color.Gray : SystemColors.GrayText;
                     lblText.ForeColor = (ioException != null) ? Color.Red
@@ -745,9 +753,184 @@ namespace QTTabBarLib {
         private static bool ExtIsVideo(string ext) {
             return (ext.Length != 0 && GetConfiguredVideoExts().Contains(ext.ToLower()));
         }
+        private static bool ExtIsMarkdown(string ext) {
+            return ext == ".md" || ext == ".markdown" || ext == ".mdown" || ext == ".mkd";
+        }
+
+        private static bool ExtIsZip(string ext) {
+            return ext == ".zip";
+        }
+
+        /// <summary>
+        /// Plain-text rendering of a markdown file: headings, lists, quotes, rules and links are laid
+        /// out so the preview reads like the document instead of showing the raw markers.
+        /// </summary>
+        private static string RenderMarkdown(string text) {
+            if(text == null) return string.Empty;
+            string[] lines = text.Replace("\r\n", "\n").Replace('\r', '\n').Split('\n');
+            StringBuilder sb = new StringBuilder();
+            bool inFence = false;
+            int blank = 0;
+            foreach(string rawLine in lines) {
+                string line = rawLine;
+                if(line.TrimStart().StartsWith("```")) {
+                    inFence = !inFence;
+                    blank = 0;
+                    continue;
+                }
+                if(inFence) {
+                    sb.AppendLine("    " + line);
+                    blank = 0;
+                    continue;
+                }
+                if(line.Trim().Length == 0) {
+                    blank++;
+                    if(blank <= 1) sb.AppendLine();
+                    continue;
+                }
+                blank = 0;
+                string t = line.TrimEnd();
+                int hashes = 0;
+                while(hashes < t.Length && t[hashes] == '#') hashes++;
+                if(hashes > 0 && hashes <= 6 && hashes < t.Length && t[hashes] == ' ') {
+                    string head = t.Substring(hashes + 1).Trim();
+                    sb.AppendLine(head);
+                    sb.AppendLine(new string('=', Math.Min(60, Math.Max(4, head.Length))));
+                    continue;
+                }
+                if(t.StartsWith("> ")) {
+                    sb.AppendLine("| " + InlineMarkdown(t.Substring(2)));
+                    continue;
+                }
+                if(t == "---" || t == "***" || t == "___") {
+                    sb.AppendLine(new string('-', 40));
+                    continue;
+                }
+                string trimmed = t.TrimStart();
+                int indent = t.Length - trimmed.Length;
+                if(trimmed.StartsWith("- ") || trimmed.StartsWith("* ") || trimmed.StartsWith("+ ")) {
+                    sb.AppendLine(new string(' ', indent) + "\u2022 " + InlineMarkdown(trimmed.Substring(2)));
+                    continue;
+                }
+                sb.AppendLine(InlineMarkdown(t));
+            }
+            return sb.ToString();
+        }
+
+        private static string InlineMarkdown(string s) {
+            int guard = 0;
+            while(guard++ < 200) {
+                int open = s.IndexOf('[');
+                if(open < 0) break;
+                int mid = s.IndexOf("](", open);
+                if(mid < 0) break;
+                int close = s.IndexOf(')', mid + 2);
+                if(close < 0) break;
+                s = s.Substring(0, open) + s.Substring(open + 1, mid - open - 1) + " (" + s.Substring(mid + 2, close - mid - 2) + ")" + s.Substring(close + 1);
+            }
+            s = s.Replace("**", string.Empty).Replace("__", string.Empty);
+            s = s.Replace("`", string.Empty);
+            return s;
+        }
+
+        /// <summary>
+        /// Lists the entries of a zip archive from its central directory, without extracting anything.
+        /// </summary>
+        private static string ListArchive(string path) {
+            byte[] tail = new byte[65536];
+            using(FileStream fs = File.OpenRead(path)) {
+                long total = fs.Length;
+                if(total < 22) return null;
+                int read = (int)Math.Min(65536L, total);
+                fs.Seek(total - read, SeekOrigin.Begin);
+                int got = fs.Read(tail, 0, read);
+                if(got < 22) return null;
+                int eocd = -1;
+                for(int i = got - 22; i >= 0; i--) {
+                    if(tail[i] == 0x50 && tail[i + 1] == 0x4b && tail[i + 2] == 0x05 && tail[i + 3] == 0x06) {
+                        eocd = i;
+                        break;
+                    }
+                }
+                if(eocd < 0) return null;
+                int count = BitConverter.ToUInt16(tail, eocd + 10);
+                long cdOffset = BitConverter.ToUInt32(tail, eocd + 16);
+                StringBuilder sb = new StringBuilder();
+                sb.AppendLine("ZIP archive: " + count + " entries");
+                sb.AppendLine();
+                fs.Seek(cdOffset, SeekOrigin.Begin);
+                byte[] head = new byte[46];
+                int shown = 0;
+                for(int i = 0; i < count && shown < 400; i++) {
+                    if(fs.Read(head, 0, 46) != 46) break;
+                    if(!(head[0] == 0x50 && head[1] == 0x4b && head[2] == 0x01 && head[3] == 0x02)) break;
+                    int nameLen = BitConverter.ToUInt16(head, 28);
+                    int extraLen = BitConverter.ToUInt16(head, 30);
+                    int commentLen = BitConverter.ToUInt16(head, 32);
+                    long uncompressed = BitConverter.ToUInt32(head, 24);
+                    byte[] nameBytes = new byte[nameLen];
+                    if(fs.Read(nameBytes, 0, nameLen) != nameLen) break;
+                    string name = Encoding.UTF8.GetString(nameBytes);
+                    fs.Seek(extraLen + commentLen, SeekOrigin.Current);
+                    if(name.EndsWith("/")) {
+                        sb.AppendLine(name);
+                    }
+                    else {
+                        sb.AppendLine(name + "   " + FormatSize(uncompressed));
+                    }
+                    shown++;
+                }
+                if(count > shown) sb.AppendLine("... " + (count - shown) + " more entries");
+                return sb.ToString();
+            }
+        }
+
+        private bool CreateArchivePreview(string path, ref Size formSize) {
+            string content;
+            try {
+                content = ListArchive(path);
+            }
+            catch(Exception e) {
+                QTUtility2.MakeErrorLog(e, "Preview archive listing");
+                return false;
+            }
+            if(string.IsNullOrEmpty(content)) {
+                QTUtility2.log("Preview archive rejected: no central directory");
+                return false;
+            }
+            Color normalColor = QTUtility.InNightMode ? Color.White : SystemColors.InfoText;
+            lblText.ForeColor = normalColor;
+            try {
+                lblText.Font = Config.Tips.PreviewFont;
+                fFontAsigned = true;
+            }
+            catch(Exception e) {
+                QTUtility2.MakeErrorLog(e, "Preview archive font");
+                fFontAsigned = false;
+            }
+            int num2 = 0x100;
+            if(fFontAsigned) {
+                num2 = Math.Max((int)(num2 * (Config.Tips.PreviewFont.SizeInPoints / DefaultFont.Size)), 0x80);
+            }
+            formSize.Width = num2;
+            using(Graphics g = lblText.CreateGraphics()) {
+                SizeF sizeF = g.MeasureString(content, lblText.Font, num2);
+                formSize.Height = (sizeF.Height < 512f) ? (int)(sizeF.Height + 8f) : 0x200;
+            }
+            SuspendLayout();
+            lblText.Visible = true;
+            lblText.Dock = DockStyle.Fill;
+            lblText.Text = content;
+            lblText.BringToFront();
+            lblInfo.Visible = false;
+            lblInfo.Dock = DockStyle.None;
+            ResumeLayout(true);
+            return true;
+        }
+
         public static bool ExtIsSupported(string ext)
         {
-            if (ExtIsPdf(ext))
+            if (ExtIsPdf(ext) || ExtIsZip(ext) || ExtIsMarkdown(ext))
             {
                 return true;
             }
