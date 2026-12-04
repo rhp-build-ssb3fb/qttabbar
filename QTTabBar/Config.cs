@@ -453,6 +453,7 @@ namespace QTTabBarLib {
             public List<string> ImageExt         { get; set; }
             public List<string> VideoExt { get; set; }
             public double PreviewVideoVolume { get; set; }
+            public bool PreviewPdf { get; set; }
             public List<string> DocumentExt { get; set; }
             public _Tips() {
                 /*ShowSubDirTips = true;
@@ -537,6 +538,7 @@ namespace QTTabBarLib {
                 ImageExt = ThumbnailTooltipForm.MakeDefaultImgExts();
                 VideoExt = ThumbnailTooltipForm.MakeDefaultVideoExts();
                 PreviewVideoVolume = 1.0;
+                PreviewPdf = true;
             }
         }
 

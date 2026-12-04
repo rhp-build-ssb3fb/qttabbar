@@ -87,6 +87,14 @@
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
   </PropertyGroup>
   <ItemGroup>
+    <Reference Include="Microsoft.Web.WebView2.Core">
+      <HintPath>Resources\Microsoft.Web.WebView2.Core.dll</HintPath>
+      <Private>False</Private>
+    </Reference>
+    <Reference Include="Microsoft.Web.WebView2.WinForms">
+      <HintPath>Resources\Microsoft.Web.WebView2.WinForms.dll</HintPath>
+      <Private>False</Private>
+    </Reference>
     <Reference Include="PresentationCore" />
     <Reference Include="PresentationFramework" />
     <Reference Include="PresentationFramework.Aero" />
@@ -155,6 +163,7 @@
     <Compile Include="Common\FoldersIdentifiers.cs" />
     <Compile Include="Common\FolderTypes.cs" />
     <Compile Include="Common\IconReference.cs" />
+    <Compile Include="PdfPreviewHost.cs" />
     <Compile Include="Common\IKnownFolder.cs" />
     <Compile Include="Common\IShellProperty.cs" />
     <Compile Include="Common\KnownFolderHelper.cs" />
@@ -969,6 +978,10 @@
   </ItemGroup>
   <ItemGroup>
     <EmbeddedResource Include="Resources\Ricciolo.Controls.TreeListView.dll" />
+    <EmbeddedResource Include="Resources\Microsoft.Web.WebView2.Core.dll" />
+    <EmbeddedResource Include="Resources\Microsoft.Web.WebView2.WinForms.dll" />
+    <EmbeddedResource Include="Resources\WebView2Loader_x64.dll" />
+    <EmbeddedResource Include="Resources\WebView2Loader_x86.dll" />
   </ItemGroup>
   <ItemGroup>
     <None Include="Resources\ButtonStrip_white16.bmp" />
