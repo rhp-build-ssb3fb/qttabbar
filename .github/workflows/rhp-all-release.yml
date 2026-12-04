@@ -1,6 +1,9 @@
 name: rhp-all-release
 
 on:
+  push:
+    branches:
+      - 'rhp-all-164'
   workflow_dispatch:
 
 jobs:
