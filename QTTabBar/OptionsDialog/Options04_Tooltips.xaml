@@ -189,6 +189,30 @@
                 Margin="8,1"
                 Value="{Binding Path=VideoStartDelayMs}"/>
         </StackPanel>
+        <CheckBox x:Name="chkShowFolderPreviews"
+            Content="Preview folders (list what is inside on hover)"
+            IsChecked="{Binding Path=ShowFolderPreviews}"
+            IsEnabled="{Binding Path=IsChecked, ElementName=chkShowTooltipPreviews}"
+            Style="{StaticResource IndentedCheckStyle}"/>
+        <StackPanel
+            IsEnabled="{Binding Path=IsChecked, ElementName=chkShowTooltipPreviews}"
+            Margin="31,1,0,1"
+            Orientation="Horizontal">
+            <Label
+                Content="Folder preview: items to list:"
+                Height="16"
+                Padding="0"/>
+            <qt:Spinner
+                Max="200"
+                Min="5"
+                Margin="8,1"
+                Value="{Binding Path=FolderPreviewMaxItems}"/>
+        </StackPanel>
+        <CheckBox x:Name="chkPreviewAllExtensions"
+            Content="Preview every other file type as text"
+            IsChecked="{Binding Path=PreviewAllExtensions}"
+            IsEnabled="{Binding Path=IsChecked, ElementName=chkShowTooltipPreviews}"
+            Style="{StaticResource IndentedCheckStyle}"/>
         <StackPanel
             IsEnabled="{Binding Path=IsChecked, ElementName=chkShowTooltipPreviews}"
             Margin="31,1,0,1"
