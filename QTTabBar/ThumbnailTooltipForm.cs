@@ -677,6 +677,9 @@ namespace QTTabBarLib {
             string ext = Path.GetExtension(path).ToLower();
             QTUtility2.log("Preview CreateThumbnail path=" + path + " ext=" + ext);
 
+            if(IsFolderPath(path)) {
+                return CreateFolderPreview(path, ref formSize);
+            }
             if(ExtIsZip(ext)) {
                 return CreateArchivePreview(path, ref formSize);
             }
@@ -1056,8 +1059,24 @@ namespace QTTabBarLib {
             return ext == ".md" || ext == ".markdown" || ext == ".mdown" || ext == ".mkd";
         }
 
+        private static bool ExtIsArchive(string ext) {
+            return ext == ".zip" || ext == ".tar" || ext == ".gz" || ext == ".tgz"
+                || ext == ".7z" || ext == ".rar" || ext == ".bz2" || ext == ".xz";
+        }
+
+        // Kept for the existing call sites: the archive family now covers more than zip.
         private static bool ExtIsZip(string ext) {
-            return ext == ".zip";
+            return ExtIsArchive(ext);
+        }
+
+        internal static bool IsFolderPath(string path) {
+            if(string.IsNullOrEmpty(path)) return false;
+            try {
+                return Directory.Exists(path);
+            }
+            catch {
+                return false;
+            }
         }
 
         private static bool ExtIsOffice(string ext) {
@@ -1152,7 +1171,120 @@ namespace QTTabBarLib {
         /// <summary>
         /// Lists the entries of a zip archive from its central directory, without extracting anything.
         /// </summary>
+        private static int ReadFully(Stream stream, byte[] buffer, int count) {
+            int total = 0;
+            while(total < count) {
+                int read = stream.Read(buffer, total, count - total);
+                if(read <= 0) break;
+                total += read;
+            }
+            return total;
+        }
+
+        private static string ListTarStream(Stream stream, string title) {
+            byte[] header = new byte[512];
+            List<string> lines = new List<string>();
+            int count = 0;
+            while(true) {
+                if(ReadFully(stream, header, 512) != 512) break;
+                bool blank = true;
+                for(int i = 0; i < 512; i++) {
+                    if(header[i] != 0) {
+                        blank = false;
+                        break;
+                    }
+                }
+                if(blank) break;
+                string name = Encoding.UTF8.GetString(header, 0, 100).TrimEnd('\0');
+                if(header[257] == 'u' && header[258] == 's' && header[259] == 't' && header[260] == 'a' && header[261] == 'r') {
+                    string prefix = Encoding.UTF8.GetString(header, 345, 155).TrimEnd('\0');
+                    if(prefix.Length > 0) name = prefix + "/" + name;
+                }
+                long size = 0;
+                try {
+                    string sizeField = Encoding.ASCII.GetString(header, 124, 12).Trim('\0', ' ');
+                    if(sizeField.Length > 0) size = Convert.ToInt64(sizeField, 8);
+                }
+                catch {
+                }
+                char type = (char)header[156];
+                count++;
+                if(lines.Count < 400) {
+                    if(type == '5' || name.EndsWith("/")) lines.Add(name);
+                    else lines.Add(name + "   " + FormatSize(size));
+                }
+                long skip = ((size + 511) / 512) * 512;
+                if(skip > 0) {
+                    if(stream.CanSeek) {
+                        stream.Seek(skip, SeekOrigin.Current);
+                    }
+                    else {
+                        long left = skip;
+                        byte[] junk = new byte[8192];
+                        while(left > 0) {
+                            int read = stream.Read(junk, 0, (int)Math.Min(8192, left));
+                            if(read <= 0) break;
+                            left -= read;
+                        }
+                    }
+                }
+            }
+            if(count == 0) return null;
+            StringBuilder sb = new StringBuilder();
+            sb.AppendLine("TAR archive: " + count + " entries");
+            sb.AppendLine();
+            foreach(string line in lines) {
+                sb.AppendLine(line);
+            }
+            if(count > lines.Count) sb.AppendLine("... " + (count - lines.Count) + " more entries");
+            return sb.ToString();
+        }
+
+        private static string ListGzipArchive(string path) {
+            string name = Path.GetFileName(path);
+            bool looksTar = path.EndsWith(".tgz", StringComparison.OrdinalIgnoreCase)
+                || path.EndsWith(".tar.gz", StringComparison.OrdinalIgnoreCase);
+            try {
+                using(FileStream fs = File.OpenRead(path))
+                using(GZipStream gz = new GZipStream(fs, CompressionMode.Decompress)) {
+                    if(looksTar) return ListTarStream(gz, name);
+                    long total = 0;
+                    byte[] buffer = new byte[65536];
+                    int read;
+                    while((read = gz.Read(buffer, 0, buffer.Length)) > 0) {
+                        total += read;
+                        if(total > 67108864L) break;
+                    }
+                    return "GZIP archive: 1 entry\r\n\r\n" + name + "   " + FormatSize(total);
+                }
+            }
+            catch(Exception e) {
+                QTUtility2.MakeErrorLog(e, "Preview gzip listing");
+                return null;
+            }
+        }
+
         private static string ListArchive(string path) {
+            string archiveExt = Path.GetExtension(path).ToLower();
+            if(archiveExt == ".tar") {
+                try {
+                    using(FileStream tarStream = File.OpenRead(path)) {
+                        return ListTarStream(tarStream, Path.GetFileName(path));
+                    }
+                }
+                catch(Exception e) {
+                    QTUtility2.MakeErrorLog(e, "Preview tar listing");
+                    return null;
+                }
+            }
+            if(archiveExt == ".gz" || archiveExt == ".tgz") {
+                return ListGzipArchive(path);
+            }
+            if(archiveExt == ".7z" || archiveExt == ".rar" || archiveExt == ".bz2" || archiveExt == ".xz") {
+                return archiveExt.Substring(1).ToUpper() + " archive: " + Path.GetFileName(path)
+                    + "\r\n\r\nThis build lists ZIP, TAR and GZ archives only.\r\n"
+                    + "Open it with 7-Zip or WinRAR to see what is inside.";
+            }
             byte[] tail = new byte[65536];
             using(FileStream fs = File.OpenRead(path)) {
                 long total = fs.Length;
@@ -1199,6 +1331,72 @@ namespace QTTabBarLib {
                 if(count > shown) sb.AppendLine("... " + (count - shown) + " more entries");
                 return sb.ToString();
             }
+        }
+
+        // ---- folder preview -------------------------------------------------------------
+        // Hovering a folder lists what is inside it instead of showing nothing. Folders come
+        // first, then files, each with a size; the list is capped so a folder with 10,000
+        // items cannot stall the hover.
+        private bool CreateFolderPreview(string path, ref Size formSize) {
+            if(!Config.Tips.ShowFolderPreviews) return false;
+            string content;
+            try {
+                content = GetCachedDerivedText(path, delegate { return ListFolder(path); });
+            }
+            catch(Exception e) {
+                QTUtility2.MakeErrorLog(e, "Preview folder listing");
+                return false;
+            }
+            if(string.IsNullOrEmpty(content)) return false;
+            return ShowTextBlock(content, ref formSize);
+        }
+
+        private static string ListFolder(string path) {
+            List<string> dirs = new List<string>();
+            List<string> files = new List<string>();
+            try {
+                foreach(string d in Directory.GetDirectories(path)) {
+                    dirs.Add(Path.GetFileName(d));
+                }
+                foreach(string f in Directory.GetFiles(path)) {
+                    files.Add(Path.GetFileName(f));
+                }
+            }
+            catch(Exception e) {
+                QTUtility2.MakeErrorLog(e, "Preview folder enumerate");
+                return null;
+            }
+            dirs.Sort(StringComparer.CurrentCultureIgnoreCase);
+            files.Sort(StringComparer.CurrentCultureIgnoreCase);
+            int max = Math.Max(5, Config.Tips.FolderPreviewMaxItems);
+            StringBuilder sb = new StringBuilder();
+            string name = Path.GetFileName(path.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+            if(string.IsNullOrEmpty(name)) name = path;
+            sb.AppendLine(name);
+            sb.AppendLine(dirs.Count + " folders, " + files.Count + " files");
+            sb.AppendLine();
+            int shown = 0;
+            foreach(string d in dirs) {
+                if(shown >= max) break;
+                sb.AppendLine("[dir]  " + d);
+                shown++;
+            }
+            foreach(string f in files) {
+                if(shown >= max) break;
+                long length = 0;
+                try {
+                    length = new FileInfo(Path.Combine(path, f)).Length;
+                }
+                catch {
+                }
+                sb.AppendLine("       " + f + "   " + FormatSize(length));
+                shown++;
+            }
+            int total = dirs.Count + files.Count;
+            if(total > shown) {
+                sb.AppendLine("... " + (total - shown) + " more");
+            }
+            return sb.ToString();
         }
 
         private bool CreateArchivePreview(string path, ref Size formSize) {
@@ -1674,7 +1872,10 @@ namespace QTTabBarLib {
             }
             if (!ExtIsImage(ext) && !ExtIsVideo(ext))
             {
-                return ExtIsText(ext);
+                if (ExtIsText(ext)) return true;
+                // Anything else: show it as text when the option is on. Files that turn out to
+                // be binary are rejected by the text reader, so a wrong guess costs nothing.
+                return Config.Tips.PreviewAllExtensions && ext.Length != 0;
             }
             return true;
         }
@@ -2976,7 +3177,8 @@ namespace QTTabBarLib {
         // blocks Explorer's UI thread for the whole build, which is the freeze the user sees.
         // The frame is shown at once and the content is built on the next message-loop turn,
         // so the window keeps painting and input keeps flowing while it loads.
-        private static bool ExtIsHeavyPreview(string ext) {
+        private static bool ExtIsHeavyPreview(string ext, string path) {
+            if(IsFolderPath(path)) return true;
             return ExtIsPdf(ext) || ExtIsVideo(ext) || ExtIsOffice(ext) || ExtIsZip(ext) || ExtIsCode(ext);
         }
 
@@ -2991,7 +3193,7 @@ namespace QTTabBarLib {
 
         public bool ShowToolTip(string path, Point pnt) {
             string ext = Path.GetExtension(path).ToLower();
-            if(ExtIsHeavyPreview(ext)) {
+            if(ExtIsHeavyPreview(ext, path)) {
                 return ShowDeferredToolTip(path, pnt);
             }
             CancelDeferredPreview();
