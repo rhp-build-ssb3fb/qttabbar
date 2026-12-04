@@ -1,0 +1,53 @@
+name: rhp-pdf-build-164
+
+on:
+  push:
+    branches:
+      - 'rhp-pdf-164'
+  workflow_dispatch:
+
+jobs:
+  build-installer:
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    env:
+      Solution_Name: 'QTTabBar Rebirth.sln'
+      VERSION: '1.6.4.2'
+      WV2_VERSION: '1.0.2210.55'
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: Fetch WebView2 SDK (BSD-3-Clause)
+        shell: pwsh
+        run: |
+          Invoke-WebRequest "https://api.nuget.org/v3-flatcontainer/microsoft.web.webview2/$env:WV2_VERSION/microsoft.web.webview2.$env:WV2_VERSION.nupkg" -OutFile wv2.zip
+          Expand-Archive wv2.zip -DestinationPath wv2
+          Copy-Item wv2\lib\net45\Microsoft.Web.WebView2.Core.dll QTTabBar\Resources\
+          Copy-Item wv2\lib\net45\Microsoft.Web.WebView2.WinForms.dll QTTabBar\Resources\
+          Copy-Item wv2\runtimes\win-x64\native\WebView2Loader.dll QTTabBar\Resources\WebView2Loader_x64.dll
+          Copy-Item wv2\runtimes\win-x86\native\WebView2Loader.dll QTTabBar\Resources\WebView2Loader_x86.dll
+          Get-ChildItem QTTabBar\Resources\*WebView2* | Select-Object Name, Length
+      - name: Setup MSBuild
+        uses: microsoft/setup-msbuild@v3
+      - name: Setup NuGet
+        uses: nuget/setup-nuget@v4
+        with:
+          nuget-version: 'latest'
+      - name: NuGet Restore
+        run: nuget restore $env:Solution_Name
+      - name: Install WiX Toolset v3
+        run: choco install wixtoolset -y
+      - name: Build installer
+        shell: pwsh
+        run: .\Installer\Build-Installer.ps1 -Version $env:VERSION
+      - name: Publish release
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: rhp-pdf-164-v1
+          name: QTTabBar 1.6.4.2 - video sound + PDF viewer preview
+          body: |
+            Based on QTTabBar 1.6.4. Video hover preview plays with sound. PDF hover preview shows the Edge PDF viewer (WebView2, needs the Edge WebView2 runtime) with scroll, zoom, page number and search. Includes Microsoft.Web.WebView2 SDK 1.0.2210.55 (BSD-3-Clause, Copyright Microsoft Corporation).
+          files: Installer\bin\Release\QTTabBar Setup ${{ env.VERSION }}.exe
