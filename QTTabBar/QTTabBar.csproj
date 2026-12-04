@@ -86,6 +86,23 @@
   <PropertyGroup Condition="'$(Configuration)|$(Platform)' == 'Debug %28No Reg%29|AnyCPU'">
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
   </PropertyGroup>
+  <!-- Third-party assemblies are embedded in QTTabBar.dll and loaded through the
+       AssemblyResolve hook in QTUtility, because Explorer does not probe the install
+       directory for dependencies of a COM-loaded assembly. -->
+  <ItemGroup>
+    <EmbeddedResource Include="Resources\SharpCompress.dll">
+      <LogicalName>QTTabBarLib.Resources.SharpCompress.dll</LogicalName>
+    </EmbeddedResource>
+    <EmbeddedResource Include="..\packages\System.Memory.4.6.3\lib\net462\System.Memory.dll">
+      <LogicalName>QTTabBarLib.Resources.System.Memory.dll</LogicalName>
+    </EmbeddedResource>
+    <EmbeddedResource Include="..\packages\System.Buffers.4.6.1\lib\net462\System.Buffers.dll">
+      <LogicalName>QTTabBarLib.Resources.System.Buffers.dll</LogicalName>
+    </EmbeddedResource>
+    <EmbeddedResource Include="..\packages\System.Text.Encoding.CodePages.4.7.1\lib\net461\System.Text.Encoding.CodePages.dll">
+      <LogicalName>QTTabBarLib.Resources.System.Text.Encoding.CodePages.dll</LogicalName>
+    </EmbeddedResource>
+  </ItemGroup>
   <ItemGroup>
     <Reference Include="Microsoft.Web.WebView2.Core">
       <HintPath>Resources\Microsoft.Web.WebView2.Core.dll</HintPath>
@@ -100,6 +117,10 @@
     <Reference Include="PresentationFramework.Aero" />
     <Reference Include="Ricciolo.Controls.TreeListView">
       <HintPath>Resources\Ricciolo.Controls.TreeListView.dll</HintPath>
+    </Reference>
+    <Reference Include="SharpCompress">
+      <HintPath>Resources\SharpCompress.dll</HintPath>
+      <Private>False</Private>
     </Reference>
     <Reference Include="System" />
     <Reference Include="System.Buffers, Version=4.0.5.0, Culture=neutral, PublicKeyToken=cc7b13ffcd2ddd51, processorArchitecture=MSIL">
