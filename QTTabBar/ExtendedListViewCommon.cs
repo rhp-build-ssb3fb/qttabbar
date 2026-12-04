@@ -1,4 +1,4 @@
-﻿//    This file is part of QTTabBar, a shell extension for Microsoft
+//    This file is part of QTTabBar, a shell extension for Microsoft
 //    Windows Explorer.
 //    Copyright (C) 2007-2025  Quizo, Paul Accisano, indiff
 //
@@ -1221,7 +1221,7 @@ namespace QTTabBarLib {
                     }
                     ext = Path.GetExtension(linkTargetPath).ToLower();
                 }
-                if(ThumbnailTooltipForm.ExtIsSupported(ext)) {
+                if(ThumbnailTooltipForm.ExtIsSupported(ext) || ThumbnailTooltipForm.IsFolderPath(linkTargetPath)) {
                     if(thumbnailTooltip == null) {
                         thumbnailTooltip = new ThumbnailTooltipForm();
                         thumbnailTooltip.ThumbnailVisibleChanged += thumbnailTooltip_ThumbnailVisibleChanged;
