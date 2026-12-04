@@ -148,8 +148,18 @@ namespace QTTabBarLib {
                     return false;
                 }
                 Rectangle wa = Screen.FromPoint(Control.MousePosition).WorkingArea;
-                int w = Math.Min(Math.Max(Config.Tips.PreviewMaxWidth, 760), (int)(wa.Width * 0.6));
-                int h = Math.Min(Math.Max(Config.Tips.PreviewMaxHeight, 640), (int)(wa.Height * 0.8));
+                // 1.6.4.13: a PDF page wants height. Start near the full working-area height
+                // unless the user has already resized this preview, and let the edges resize it.
+                int w;
+                int h;
+                if(lastPdfWidth >= 480 && lastPdfHeight >= 360) {
+                    w = Math.Min(lastPdfWidth, Math.Max(480, wa.Width - 40));
+                    h = Math.Min(lastPdfHeight, Math.Max(360, wa.Height - 40));
+                }
+                else {
+                    w = Math.Min(Math.Max(Config.Tips.PreviewMaxWidth, 760), (int)(wa.Width * 0.6));
+                    h = Math.Min(Math.Max(Config.Tips.PreviewMaxHeight, (int)(wa.Height * 0.92)), (int)(wa.Height * 0.92));
+                }
                 formSize = new Size(w + 8, h + 8);
                 SuspendLayout();
                 if(pdfHost == null) {
@@ -2971,7 +2981,44 @@ namespace QTTabBarLib {
 
         private const int WM_MOUSEWHEEL = 0x020A;
 
+        // Size the user last dragged the PDF preview to. Kept for the session so the next PDF
+        // opens at the same size; the edges below are live only while a PDF is showing.
+        private static int lastPdfWidth;
+        private static int lastPdfHeight;
+
         protected override void WndProc(ref Message m) {
+            const int WM_NCHITTEST = 0x0084;
+            const int WM_EXITSIZEMOVE = 0x0232;
+            if(m.Msg == WM_NCHITTEST && isPdfPreviewActive) {
+                base.WndProc(ref m);
+                long lp = m.LParam.ToInt64();
+                Point screen = new Point((short)(lp & 0xFFFF), (short)((lp >> 16) & 0xFFFF));
+                Point client = PointToClient(screen);
+                int edge = 8;
+                bool right = client.X >= ClientSize.Width - edge && client.X >= 0;
+                bool bottom = client.Y >= ClientSize.Height - edge && client.Y >= 0;
+                if(right && bottom) {
+                    m.Result = (IntPtr)17; // HTBOTTOMRIGHT
+                }
+                else if(right) {
+                    m.Result = (IntPtr)11; // HTRIGHT
+                }
+                else if(bottom) {
+                    m.Result = (IntPtr)15; // HTBOTTOM
+                }
+                return;
+            }
+            if(m.Msg == WM_EXITSIZEMOVE && isPdfPreviewActive) {
+                try {
+                    if(ClientSize.Width >= 480 && ClientSize.Height >= 360) {
+                        lastPdfWidth = ClientSize.Width;
+                        lastPdfHeight = ClientSize.Height;
+                    }
+                }
+                catch(Exception e) {
+                    QTUtility2.MakeErrorLog(e, "Preview PDF size");
+                }
+            }
             if(m.Msg == WM_MOUSEWHEEL && isShowing && imageZoomSource != null && pictureBox1.Visible) {
                 int delta = (short)((long)m.WParam >> 16);
                 if(delta != 0) {
