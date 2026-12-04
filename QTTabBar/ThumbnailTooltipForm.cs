@@ -106,6 +106,106 @@ namespace QTTabBarLib {
         // 新增：记录当前是否正在预览视频，便于清理
         private bool isVideoPreviewActive = false;
 
+        // PDF preview: WebView2 (Edge PDF viewer) hosted in this tooltip
+        private PdfPreviewHost pdfHost;
+        private bool isPdfPreviewActive = false;
+        private bool pdfUnavailable = false;
+        private bool pdfBypassKeepAlive = false;
+        private DateTime pdfGraceUntil = DateTime.MinValue;
+        private System.Windows.Forms.Timer pdfPollTimer;
+
+
+        private static bool ExtIsPdf(string ext) {
+            return ext == ".pdf" && Config.Tips.PreviewPdf;
+        }
+
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        private bool CreatePdfPreview(string path, ref Size formSize) {
+            try {
+                FileInfo info = new FileInfo(path);
+                if(!info.Exists || info.Length <= 0L) {
+                    return false;
+                }
+                if(pdfUnavailable) {
+                    return false;
+                }
+                Rectangle wa = Screen.FromPoint(Control.MousePosition).WorkingArea;
+                int w = Math.Min(Math.Max(Config.Tips.PreviewMaxWidth, 760), (int)(wa.Width * 0.6));
+                int h = Math.Min(Math.Max(Config.Tips.PreviewMaxHeight, 640), (int)(wa.Height * 0.8));
+                formSize = new Size(w + 8, h + 8);
+                SuspendLayout();
+                if(pdfHost == null) {
+                    pdfHost = new PdfPreviewHost(this);
+                }
+                if(!pdfHost.Show(path)) {
+                    pdfUnavailable = pdfHost.Failed;
+                    ResumeLayout(false);
+                    return false;
+                }
+                isPdfPreviewActive = true;
+                pdfGraceUntil = DateTime.MinValue;
+                ResumeLayout(true);
+                return true;
+            }
+            catch(Exception e) {
+                QTUtility2.MakeErrorLog(e, "CreateThumbnail Pdf");
+                isPdfPreviewActive = false;
+                pdfUnavailable = true;
+                return false;
+            }
+        }
+
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        private void StopPdfPreview() {
+            if(!isPdfPreviewActive) return;
+            isPdfPreviewActive = false;
+            if(pdfPollTimer != null) pdfPollTimer.Stop();
+            if(pdfHost != null) pdfHost.Clear();
+        }
+
+        // The PDF viewer must stay open while the pointer moves from the file onto the viewer
+        // (to scroll, zoom and search), so a hide request is deferred while the pointer is
+        // over the viewer or has only just left it.
+        private bool PdfShouldKeepAlive() {
+            if(!isPdfPreviewActive || !isShowing || pdfBypassKeepAlive) return false;
+            if(Bounds.Contains(Control.MousePosition)) {
+                pdfGraceUntil = DateTime.UtcNow.AddMilliseconds(900);
+            }
+            else if(pdfGraceUntil == DateTime.MinValue) {
+                pdfGraceUntil = DateTime.UtcNow.AddMilliseconds(900);
+            }
+            else if(DateTime.UtcNow >= pdfGraceUntil) {
+                return false;
+            }
+            if(pdfPollTimer == null) {
+                pdfPollTimer = new System.Windows.Forms.Timer();
+                pdfPollTimer.Interval = 200;
+                pdfPollTimer.Tick += PdfPollTick;
+            }
+            pdfPollTimer.Start();
+            return true;
+        }
+
+        private void PdfPollTick(object sender, EventArgs e) {
+            if(!isPdfPreviewActive || !isShowing) {
+                pdfPollTimer.Stop();
+                return;
+            }
+            if(Bounds.Contains(Control.MousePosition)) {
+                pdfGraceUntil = DateTime.UtcNow.AddMilliseconds(900);
+                return;
+            }
+            if(DateTime.UtcNow < pdfGraceUntil) return;
+            pdfPollTimer.Stop();
+            fIsShownByKey = false;
+            pdfBypassKeepAlive = true;
+            try {
+                HideToolTip();
+            }
+            finally {
+                pdfBypassKeepAlive = false;
+            }
+        }
 
         public ThumbnailTooltipForm() {
             InitializeComponent();
@@ -142,6 +242,7 @@ namespace QTTabBarLib {
         /// </summary>
         private void ResetAllPreviewControls()
         {
+            StopPdfPreview();
             // 停止视频
             StopVideoPreview();
 
@@ -177,6 +278,10 @@ namespace QTTabBarLib {
 
             // ================= 新增：视频预览逻辑 =================
             // ================= 视频预览逻辑 =================
+            if (ExtIsPdf(ext))
+            {
+                return CreatePdfPreview(path, ref formSize);
+            }
             if (ExtIsVideo(ext))
             {
                 FileInfo info = new FileInfo(path);
@@ -457,6 +562,8 @@ namespace QTTabBarLib {
 
         protected override void Dispose(bool disposing) {
             imageCacheStore.Clear();
+            if(pdfPollTimer != null) { pdfPollTimer.Stop(); pdfPollTimer.Dispose(); pdfPollTimer = null; }
+            if(pdfHost != null) { pdfHost.Dispose(); pdfHost = null; }
             base.Dispose(disposing);
         }
 
@@ -485,6 +592,10 @@ namespace QTTabBarLib {
         }
         public static bool ExtIsSupported(string ext)
         {
+            if (ExtIsPdf(ext))
+            {
+                return true;
+            }
             if (!ExtIsImage(ext) && !ExtIsVideo(ext))
             {
                 return ExtIsText(ext);
@@ -525,6 +636,10 @@ namespace QTTabBarLib {
 
         public bool HideToolTip2()
         {
+            if(PdfShouldKeepAlive()) {
+                return false;
+            }
+            StopPdfPreview();
             // 隐藏时务必停止视频
             StopVideoPreview();
 
@@ -545,6 +660,10 @@ namespace QTTabBarLib {
         }
 
         public bool HideToolTip() {
+            if(PdfShouldKeepAlive()) {
+                return false;
+            }
+            StopPdfPreview();
 
             // 隐藏时务必停止视频
             StopVideoPreview();
