@@ -115,6 +115,85 @@
             Margin="31,1,0,1"
             Orientation="Horizontal">
             <Label
+                Content="Preview window position:"
+                Height="16"
+                Padding="0"/>
+            <ComboBox
+                Margin="8,1"
+                SelectedIndex="{Binding Path=PreviewWindowPlacement}"
+                Width="230">
+                <ComboBoxItem Content="Next to the pointer"/>
+                <ComboBoxItem Content="Fixed corner"/>
+                <ComboBoxItem Content="Remember last position"/>
+            </ComboBox>
+        </StackPanel>
+        <StackPanel
+            IsEnabled="{Binding Path=IsChecked, ElementName=chkShowTooltipPreviews}"
+            Margin="31,1,0,1"
+            Orientation="Horizontal">
+            <Label
+                Content="Fixed corner:"
+                Height="16"
+                Padding="0"/>
+            <ComboBox
+                Margin="8,1"
+                SelectedIndex="{Binding Path=PreviewWindowCorner}"
+                Width="150">
+                <ComboBoxItem Content="Top left"/>
+                <ComboBoxItem Content="Top right"/>
+                <ComboBoxItem Content="Bottom left"/>
+                <ComboBoxItem Content="Bottom right"/>
+            </ComboBox>
+        </StackPanel>
+        <StackPanel
+            IsEnabled="{Binding Path=IsChecked, ElementName=chkShowTooltipPreviews}"
+            Margin="31,1,0,1"
+            Orientation="Horizontal">
+            <Label
+                Content="Screen:"
+                Height="16"
+                Padding="0"/>
+            <ComboBox
+                Margin="8,1"
+                SelectedIndex="{Binding Path=PreviewWindowScreen}"
+                Width="230">
+                <ComboBoxItem Content="Screen under the pointer"/>
+                <ComboBoxItem Content="Primary screen"/>
+            </ComboBox>
+        </StackPanel>
+        <StackPanel
+            IsEnabled="{Binding Path=IsChecked, ElementName=chkShowTooltipPreviews}"
+            Margin="31,1,0,1"
+            Orientation="Horizontal">
+            <Label
+                Content="Distance from screen edge (px):"
+                Height="16"
+                Padding="0"/>
+            <qt:Spinner
+                Max="200"
+                Min="0"
+                Margin="8,1"
+                Value="{Binding Path=PreviewWindowOffsetX}"/>
+        </StackPanel>
+        <StackPanel
+            IsEnabled="{Binding Path=IsChecked, ElementName=chkShowTooltipPreviews}"
+            Margin="31,1,0,1"
+            Orientation="Horizontal">
+            <Label
+                Content="Video preview start delay (ms):"
+                Height="16"
+                Padding="0"/>
+            <qt:Spinner
+                Max="2000"
+                Min="0"
+                Margin="8,1"
+                Value="{Binding Path=VideoStartDelayMs}"/>
+        </StackPanel>
+        <StackPanel
+            IsEnabled="{Binding Path=IsChecked, ElementName=chkShowTooltipPreviews}"
+            Margin="31,1,0,1"
+            Orientation="Horizontal">
+            <Label
                 Content="{qt:Resx Key=Options_Page04_Tooltips, Index=11}"
                 Height="16"
                 Padding="0"/>

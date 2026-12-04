@@ -78,6 +78,10 @@ namespace QTTabBarLib {
         public override void CommitConfig() {
             try
             {
+                // the options page exposes one edge distance; keep X and Y in step
+                if(WorkingConfig.tips.PreviewWindowOffsetY != WorkingConfig.tips.PreviewWindowOffsetX) {
+                    WorkingConfig.tips.PreviewWindowOffsetY = WorkingConfig.tips.PreviewWindowOffsetX;
+                }
                 if (null != TextFileTypes && TextFileTypes.Count > 0) {
                     WorkingConfig.tips.TextExt = TextFileTypes.Select(entry => entry.DotExtension).DefaultIfEmpty().ToList();
                     Config.Tips.TextExt = TextFileTypes.Select(entry => entry.DotExtension).DefaultIfEmpty().ToList();
