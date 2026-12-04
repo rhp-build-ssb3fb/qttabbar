@@ -55,6 +55,15 @@ namespace QTTabBarLib {
         private int maxHeight = Config.Tips.PreviewMaxHeight;
         private int maxWidth = Config.Tips.PreviewMaxWidth;
         private PictureBox pictureBox1;
+        // Image preview zoom / pan (1.6.4.5)
+        private Bitmap imageZoomSource;
+        private Bitmap imageZoomBuffer;
+        private PictureBoxSizeMode imageBaseMode = PictureBoxSizeMode.Zoom;
+        private float imageZoom = 1f;
+        private float imagePanX;
+        private float imagePanY;
+        private bool imagePanning;
+        private Point imagePanStart;
         // Video preview player: a WPF MediaElement hosted in this borderless tooltip via ElementHost
         private ElementHost videoHost;
         private System.Windows.Controls.MediaElement videoPlayer;
@@ -330,6 +339,11 @@ namespace QTTabBarLib {
             InitializeComponent();
             lstPathFailedThumbnail = new List<string>();
             imageCacheStore = new ImageCacheStore(0x80);
+            pictureBox1.MouseDown += PictureZoomMouseDown;
+            pictureBox1.MouseMove += PictureZoomMouseMove;
+            pictureBox1.MouseUp += PictureZoomMouseUp;
+            pictureBox1.DoubleClick += PictureZoomDoubleClick;
+            pictureBox1.MouseWheel += PictureZoomWheel;
         }
 
         public void ClearCache() {
@@ -369,6 +383,7 @@ namespace QTTabBarLib {
             SuspendLayout();
 
             // 统一隐藏所有预览载体
+            ReleaseImageZoom();
             pictureBox1.Visible = false;
             pictureBox1.Image = null;
             pictureBox1.Dock = DockStyle.None; // 解除 Dock 避免布局干扰
@@ -576,10 +591,18 @@ namespace QTTabBarLib {
                     // ✅ 显式设置图片模式的控件状态
                     pictureBox1.Visible = true;
                     pictureBox1.Dock = DockStyle.Fill;
-                    pictureBox1.SizeMode = (sizeActual != bitmap.Size)
+                    imageBaseMode = (sizeActual != bitmap.Size)
                         ? PictureBoxSizeMode.Zoom : PictureBoxSizeMode.CenterImage;
+                    pictureBox1.SizeMode = imageBaseMode;
                     pictureBox1.Image = bitmap;
                     pictureBox1.BringToFront();
+                    // every image starts at 100% with no pan
+                    imageZoomSource = bitmap;
+                    imageZoom = 1f;
+                    imagePanX = 0f;
+                    imagePanY = 0f;
+                    imagePanning = false;
+                    pictureBox1.Cursor = Cursors.Default;
 
                     if (!noInfo)
                     {
@@ -685,6 +708,7 @@ namespace QTTabBarLib {
             imageCacheStore.Clear();
             if(pdfPollTimer != null) { pdfPollTimer.Stop(); pdfPollTimer.Dispose(); pdfPollTimer = null; }
             if(pdfHost != null) { pdfHost.Dispose(); pdfHost = null; }
+            ReleaseImageZoom();
             base.Dispose(disposing);
         }
 
@@ -771,6 +795,7 @@ namespace QTTabBarLib {
             }
             isShowing = false;
             PInvoke.ShowWindow(Handle, 0);
+            ReleaseImageZoom();
             pictureBox1.Image = null;
 
             if (ThumbnailVisibleChanged != null)
@@ -795,6 +820,7 @@ namespace QTTabBarLib {
             }
             isShowing = false;
             PInvoke.ShowWindow(Handle, 0);
+            ReleaseImageZoom();
             pictureBox1.Image = null;
 
 
@@ -2093,6 +2119,169 @@ namespace QTTabBarLib {
             PInvoke.SetWindowPos(Handle, (IntPtr)(-1), point.X, point.Y, formSize.Width, formSize.Height, 0x10);
             PInvoke.ShowWindow(Handle, 4);
             return true;
+        }
+
+
+        // ---------------- image preview zoom / pan (1.6.4.5) ----------------
+
+        private const int WM_MOUSEWHEEL = 0x020A;
+
+        protected override void WndProc(ref Message m) {
+            if(m.Msg == WM_MOUSEWHEEL && isShowing && imageZoomSource != null && pictureBox1.Visible) {
+                int delta = (short)((long)m.WParam >> 16);
+                if(delta != 0) {
+                    ZoomImage(delta > 0 ? 1 : -1);
+                    return;
+                }
+            }
+            base.WndProc(ref m);
+        }
+
+        protected override bool ProcessCmdKey(ref Message msg, Keys keyData) {
+            if(isShowing && imageZoomSource != null && pictureBox1.Visible) {
+                if(keyData == Keys.Oemplus || keyData == Keys.Add) { ZoomImage(1); return true; }
+                if(keyData == Keys.OemMinus || keyData == Keys.Subtract) { ZoomImage(-1); return true; }
+                if(keyData == Keys.D0 || keyData == Keys.NumPad0) {
+                    imageZoom = 1f;
+                    imagePanX = 0f;
+                    imagePanY = 0f;
+                    ResetImageZoom();
+                    return true;
+                }
+            }
+            return base.ProcessCmdKey(ref msg, keyData);
+        }
+
+        private void ReleaseImageZoom() {
+            imageZoom = 1f;
+            imagePanX = 0f;
+            imagePanY = 0f;
+            imagePanning = false;
+            imageZoomSource = null;
+            if(imageZoomBuffer != null) {
+                try { imageZoomBuffer.Dispose(); }
+                catch { }
+                imageZoomBuffer = null;
+            }
+            try { pictureBox1.Cursor = Cursors.Default; }
+            catch { }
+        }
+
+        private void ResetImageZoom() {
+            imageZoom = 1f;
+            imagePanX = 0f;
+            imagePanY = 0f;
+            imagePanning = false;
+            if(imageZoomBuffer != null) {
+                try { imageZoomBuffer.Dispose(); }
+                catch { }
+                imageZoomBuffer = null;
+            }
+            if(imageZoomSource != null && pictureBox1.Visible) {
+                pictureBox1.SizeMode = imageBaseMode;
+                pictureBox1.Image = imageZoomSource;
+            }
+        }
+
+        private void ZoomImage(int direction) {
+            if(imageZoomSource == null) return;
+            float next = direction > 0 ? imageZoom * 1.25f : imageZoom / 1.25f;
+            if(next < 1f) next = 1f;
+            if(next > 8f) next = 8f;
+            if(Math.Abs(next - imageZoom) < 0.001f) return;
+            imageZoom = next;
+            if(imageZoom <= 1.001f) {
+                ResetImageZoom();
+                return;
+            }
+            ApplyImageZoom();
+        }
+
+        private void ApplyImageZoom() {
+            if(imageZoomSource == null || !pictureBox1.Visible) return;
+            int boxW = pictureBox1.ClientSize.Width;
+            int boxH = pictureBox1.ClientSize.Height;
+            if(boxW <= 0 || boxH <= 0) return;
+            float srcW = imageZoomSource.Width / imageZoom;
+            float srcH = imageZoomSource.Height / imageZoom;
+            float maxPanX = Math.Max(0f, (imageZoomSource.Width - srcW) / 2f);
+            float maxPanY = Math.Max(0f, (imageZoomSource.Height - srcH) / 2f);
+            if(imagePanX > maxPanX) imagePanX = maxPanX;
+            if(imagePanX < -maxPanX) imagePanX = -maxPanX;
+            if(imagePanY > maxPanY) imagePanY = maxPanY;
+            if(imagePanY < -maxPanY) imagePanY = -maxPanY;
+            float sx = (imageZoomSource.Width - srcW) / 2f + imagePanX;
+            float sy = (imageZoomSource.Height - srcH) / 2f + imagePanY;
+            Bitmap buffer = null;
+            try {
+                buffer = new Bitmap(boxW, boxH);
+                using(Graphics g = Graphics.FromImage(buffer)) {
+                    g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic;
+                    g.PixelOffsetMode = System.Drawing.Drawing2D.PixelOffsetMode.HighQuality;
+                    g.DrawImage(imageZoomSource, new Rectangle(0, 0, boxW, boxH),
+                        new RectangleF(sx, sy, srcW, srcH), GraphicsUnit.Pixel);
+                }
+                pictureBox1.SizeMode = PictureBoxSizeMode.Zoom;
+                pictureBox1.Image = buffer;
+                Bitmap old = imageZoomBuffer;
+                imageZoomBuffer = buffer;
+                if(old != null && !ReferenceEquals(old, buffer)) {
+                    try { old.Dispose(); }
+                    catch { }
+                }
+            }
+            catch(Exception e) {
+                QTUtility2.MakeErrorLog(e, "ThumbnailTooltipForm image zoom");
+                if(buffer != null) {
+                    try { buffer.Dispose(); }
+                    catch { }
+                }
+            }
+        }
+
+        private void PictureZoomMouseDown(object sender, MouseEventArgs e) {
+            if(imageZoomSource == null) return;
+            // A tooltip is shown without activation; a click makes it the active window so the
+            // wheel and the + - 0 keys reach the preview instead of Explorer.
+            if(!Focused) {
+                try { Activate(); }
+                catch { }
+            }
+            if(e.Button == MouseButtons.Left && imageZoom > 1.001f) {
+                imagePanning = true;
+                imagePanStart = e.Location;
+                pictureBox1.Cursor = Cursors.SizeAll;
+            }
+        }
+
+        private void PictureZoomMouseMove(object sender, MouseEventArgs e) {
+            if(!imagePanning) return;
+            imagePanX -= (e.X - imagePanStart.X) * imageZoom;
+            imagePanY -= (e.Y - imagePanStart.Y) * imageZoom;
+            imagePanStart = e.Location;
+            ApplyImageZoom();
+        }
+
+        private void PictureZoomMouseUp(object sender, MouseEventArgs e) {
+            if(!imagePanning) return;
+            imagePanning = false;
+            pictureBox1.Cursor = Cursors.Default;
+        }
+
+        private void PictureZoomDoubleClick(object sender, EventArgs e) {
+            if(imageZoomSource == null) return;
+            if(imageZoom > 1.001f) {
+                ResetImageZoom();
+            }
+            else {
+                imageZoom = 2f;
+                ApplyImageZoom();
+            }
+        }
+
+        private void PictureZoomWheel(object sender, MouseEventArgs e) {
+            if(imageZoomSource == null) return;
+            ZoomImage(e.Delta > 0 ? 1 : -1);
         }
 
         protected override CreateParams CreateParams {
