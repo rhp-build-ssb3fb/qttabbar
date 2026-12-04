@@ -455,6 +455,9 @@ namespace QTTabBarLib {
             public double PreviewVideoVolume { get; set; }
             // 0 = auto (per document), 1 = force left-to-right, 2 = force right-to-left
             public int PreviewTextDirection { get; set; }
+            public int PreviewPdfWidth { get; set; }
+            public int PreviewPdfHeight { get; set; }
+            public int PreviewPdfHeightPercent { get; set; }
             public bool PreviewPdf { get; set; }
             public bool VideoPlayerUi { get; set; }
             public bool VideoLoop { get; set; }
@@ -559,6 +562,9 @@ namespace QTTabBarLib {
                 VideoExt = ThumbnailTooltipForm.MakeDefaultVideoExts();
                 PreviewVideoVolume = 1.0;
                 PreviewTextDirection = 0;
+                PreviewPdfWidth = 0;
+                PreviewPdfHeight = 0;
+                PreviewPdfHeightPercent = 92;
                 PreviewPdf = true;
                 VideoPlayerUi = true;
                 VideoLoop = false;

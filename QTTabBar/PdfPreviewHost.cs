@@ -15,6 +15,10 @@ namespace QTTabBarLib {
     internal sealed class PdfPreviewHost : IDisposable {
         private readonly Control parent;
         private WebView2 web;
+        private Panel titleBar;
+        private Label titleLabel;
+        private Button btnMax;
+        private Button btnClose;
         private string pendingUri;
         private bool coreReady;
         private bool failed;
@@ -68,6 +72,12 @@ namespace QTTabBarLib {
             get { return failed; }
         }
 
+        /// <summary>Raised by the title bar's maximize/restore button.</summary>
+        public event Action ToggleMaximize;
+
+        /// <summary>Raised by the title bar's close button.</summary>
+        public event Action CloseRequested;
+
         public bool Show(string path) {
             if(failed) return false;
             try {
@@ -76,6 +86,13 @@ namespace QTTabBarLib {
                     return false;
                 }
                 pendingUri = new Uri(path).AbsoluteUri;
+                if(titleLabel != null) {
+                    titleLabel.Text = Path.GetFileName(path);
+                }
+                if(titleBar != null) {
+                    titleBar.Visible = true;
+                    titleBar.BringToFront();
+                }
                 web.Visible = true;
                 web.BringToFront();
                 if(coreReady) {
@@ -95,6 +112,9 @@ namespace QTTabBarLib {
             if(web == null) return;
             try {
                 web.Visible = false;
+                if(titleBar != null) {
+                    titleBar.Visible = false;
+                }
                 if(coreReady) {
                     web.CoreWebView2.Navigate("about:blank");
                 }
@@ -104,7 +124,46 @@ namespace QTTabBarLib {
             }
         }
 
+        private static Button MakeTitleButton(string glyph, EventHandler click) {
+            Button b = new Button();
+            b.Text = glyph;
+            b.Width = 28;
+            b.Dock = DockStyle.Right;
+            b.FlatStyle = FlatStyle.Flat;
+            b.FlatAppearance.BorderSize = 0;
+            b.ForeColor = Color.White;
+            b.BackColor = Color.FromArgb(32, 32, 32);
+            b.TabStop = false;
+            b.Click += click;
+            return b;
+        }
+
+        // The PDF preview gets the same chrome as the video player: a title bar with the file
+        // name, a maximize/restore button and a close button.
+        private void CreateTitleBar() {
+            if(titleBar != null) return;
+            titleBar = new Panel();
+            titleBar.Dock = DockStyle.Top;
+            titleBar.Height = 26;
+            titleBar.BackColor = Color.FromArgb(32, 32, 32);
+            titleLabel = new Label();
+            titleLabel.Dock = DockStyle.Fill;
+            titleLabel.ForeColor = Color.White;
+            titleLabel.TextAlign = ContentAlignment.MiddleLeft;
+            titleLabel.Padding = new Padding(8, 0, 0, 0);
+            titleLabel.AutoEllipsis = true;
+            titleLabel.UseMnemonic = false;
+            titleBar.Controls.Add(titleLabel);
+            btnClose = MakeTitleButton("\u2715", delegate { if(CloseRequested != null) CloseRequested(); });
+            btnMax = MakeTitleButton("\u2610", delegate { if(ToggleMaximize != null) ToggleMaximize(); });
+            titleBar.Controls.Add(btnClose);
+            titleBar.Controls.Add(btnMax);
+            parent.Controls.Add(titleBar);
+            titleBar.BringToFront();
+        }
+
         private bool Create() {
+            CreateTitleBar();
             EnsureLoader();
             string version = null;
             try {

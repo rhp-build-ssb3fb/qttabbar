@@ -121,6 +121,11 @@ namespace QTTabBarLib {
         private MpvVideoHost mpvVideo;
         private bool isMpvPreviewActive;
 
+        // PDF window state: the maximize button flips between the saved size and the working
+        // area, and a manual resize is written back to the config so it survives a restart.
+        private bool pdfMaximized;
+        private Size pdfRestoreSize;
+
         // PDF preview: WebView2 (Edge PDF viewer) hosted in this tooltip
         private PdfPreviewHost pdfHost;
         private bool isPdfPreviewActive = false;
@@ -138,6 +143,41 @@ namespace QTTabBarLib {
         }
 
         [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        private void PdfToggleMaximize() {
+            try {
+                Rectangle wa = Screen.FromPoint(Control.MousePosition).WorkingArea;
+                if(pdfMaximized) {
+                    pdfMaximized = false;
+                    Size back = pdfRestoreSize.Width >= 480 && pdfRestoreSize.Height >= 360
+                        ? pdfRestoreSize : new Size(900, 700);
+                    PInvoke.SetWindowPos(Handle, (IntPtr)(-1), Left, Top, back.Width, back.Height, 0x10);
+                    lastPdfWidth = back.Width;
+                    lastPdfHeight = back.Height;
+                }
+                else {
+                    pdfRestoreSize = new Size(Width, Height);
+                    pdfMaximized = true;
+                    int w = (int)(wa.Width * 0.92);
+                    int h = (int)(wa.Height * 0.98);
+                    PInvoke.SetWindowPos(Handle, (IntPtr)(-1), wa.Left + (wa.Width - w) / 2, wa.Top, w, h, 0x10);
+                    lastPdfWidth = w;
+                    lastPdfHeight = h;
+                }
+            }
+            catch(Exception e) {
+                QTUtility2.MakeErrorLog(e, "Preview PDF maximize");
+            }
+        }
+
+        private void PdfCloseRequested() {
+            try {
+                HideToolTip();
+            }
+            catch(Exception e) {
+                QTUtility2.MakeErrorLog(e, "Preview PDF close");
+            }
+        }
+
         private bool CreatePdfPreview(string path, ref Size formSize) {
             try {
                 FileInfo info = new FileInfo(path);
@@ -153,17 +193,27 @@ namespace QTTabBarLib {
                 int w;
                 int h;
                 if(lastPdfWidth >= 480 && lastPdfHeight >= 360) {
-                    w = Math.Min(lastPdfWidth, Math.Max(480, wa.Width - 40));
-                    h = Math.Min(lastPdfHeight, Math.Max(360, wa.Height - 40));
+                    w = lastPdfWidth;
+                    h = lastPdfHeight;
+                }
+                else if(Config.Tips.PreviewPdfWidth >= 480 && Config.Tips.PreviewPdfHeight >= 360) {
+                    w = Config.Tips.PreviewPdfWidth;
+                    h = Config.Tips.PreviewPdfHeight;
                 }
                 else {
+                    int percent = Math.Max(40, Math.Min(100, Config.Tips.PreviewPdfHeightPercent));
                     w = Math.Min(Math.Max(Config.Tips.PreviewMaxWidth, 760), (int)(wa.Width * 0.6));
-                    h = Math.Min(Math.Max(Config.Tips.PreviewMaxHeight, (int)(wa.Height * 0.92)), (int)(wa.Height * 0.92));
+                    h = Math.Min(Math.Max(Config.Tips.PreviewMaxHeight, (int)(wa.Height * percent / 100.0)),
+                        (int)(wa.Height * percent / 100.0));
                 }
+                w = Math.Min(w, Math.Max(480, wa.Width - 40));
+                h = Math.Min(h, Math.Max(360, wa.Height - 40));
                 formSize = new Size(w + 8, h + 8);
                 SuspendLayout();
                 if(pdfHost == null) {
                     pdfHost = new PdfPreviewHost(this);
+                    pdfHost.ToggleMaximize += PdfToggleMaximize;
+                    pdfHost.CloseRequested += PdfCloseRequested;
                 }
                 if(!pdfHost.Show(path)) {
                     pdfUnavailable = pdfHost.Failed;
@@ -187,6 +237,7 @@ namespace QTTabBarLib {
         private void StopPdfPreview() {
             if(!isPdfPreviewActive) return;
             isPdfPreviewActive = false;
+            pdfMaximized = false;
             if(pdfPollTimer != null) pdfPollTimer.Stop();
             if(pdfHost != null) pdfHost.Clear();
         }
@@ -3081,6 +3132,9 @@ namespace QTTabBarLib {
                     if(ClientSize.Width >= 480 && ClientSize.Height >= 360) {
                         lastPdfWidth = ClientSize.Width;
                         lastPdfHeight = ClientSize.Height;
+                        Config.Tips.PreviewPdfWidth = ClientSize.Width;
+                        Config.Tips.PreviewPdfHeight = ClientSize.Height;
+                        ConfigManager.WriteConfig();
                     }
                 }
                 catch(Exception e) {
