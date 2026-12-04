@@ -537,6 +537,12 @@ namespace QTTabBarLib {
             timeText.Text = FormatTime(media.Position) + " / " + FormatTime(total);
         }
 
+        public void SeekRelative(double seconds) {
+            if(!visibleNow) return;
+            SeekBy(seconds);
+            ApplyChrome();
+        }
+
         private void SeekBy(double seconds) {
             double target = media.Position.TotalSeconds + seconds;
             double max = media.NaturalDuration.HasTimeSpan ? media.NaturalDuration.TimeSpan.TotalSeconds : target;

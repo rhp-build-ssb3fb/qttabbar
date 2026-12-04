@@ -39,6 +39,7 @@ namespace QTTabBarLib {
         private const uint CMD_PREVIEW = 1;
         private const uint CMD_PIN_FOLDER = 2;
         private const uint CMD_UNPIN_FOLDER = 3;
+        private const uint CMD_MPV_PACK = 4;
         // Bookmark entries get CMD_BOOKMARK_BASE + position so one extension can offer a whole
         // list without registering a command per item.
         private const uint CMD_BOOKMARK_BASE = 16;
@@ -94,7 +95,9 @@ namespace QTTabBarLib {
             else {
                 PInvoke.InsertMenu(hMenu, next++, MF_BYPOSITION | MF_STRING, (IntPtr)(idCmdFirst + CMD_PIN_FOLDER), "QTTabBar Pin this folder to bookmarks");
             }
-            uint highest = CMD_UNPIN_FOLDER;
+            PInvoke.InsertMenu(hMenu, next++, MF_BYPOSITION | MF_SEPARATOR, IntPtr.Zero, null);
+            PInvoke.InsertMenu(hMenu, next++, MF_BYPOSITION | MF_STRING, (IntPtr)(idCmdFirst + CMD_MPV_PACK), "QTTabBar Get the video player pack (mpv)");
+            uint highest = CMD_MPV_PACK;
             int shown = 0;
             foreach(string bookmark in bookmarks) {
                 if(shown >= MAX_BOOKMARKS_SHOWN) break;
@@ -131,6 +134,14 @@ namespace QTTabBarLib {
                     if(list != null && list.RemoveAll(b => string.Equals(b, folderPath, StringComparison.OrdinalIgnoreCase)) > 0) {
                         ConfigManager.WriteConfig();
                     }
+                }
+            }
+            else if((uint)verb == CMD_MPV_PACK) {
+                try {
+                    System.Diagnostics.Process.Start("https://github.com/rhp-build-ssb3fb/qttabbar/releases/latest");
+                }
+                catch(Exception e) {
+                    QTUtility2.MakeErrorLog(e, "Open mpv pack link");
                 }
             }
             else if((uint)verb >= CMD_BOOKMARK_BASE) {

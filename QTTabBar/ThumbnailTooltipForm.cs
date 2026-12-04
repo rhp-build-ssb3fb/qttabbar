@@ -3369,8 +3369,37 @@ namespace QTTabBarLib {
         private static int lastPdfWidth;
         private static int lastPdfHeight;
 
+        // The mouse's side buttons seek in the preview: back button rewinds, forward button
+        // jumps ahead by the configured step. mpv gets an absolute seek command, the WPF player
+        // moves its own position.
+        private void SideButtonSeek(bool forward) {
+            if(!isVideoPreviewActive) return;
+            double step = Math.Max(1, Config.Tips.VideoSeekStep);
+            if(!forward) step = -step;
+            try {
+                if(mpvVideo != null && mpvVideo.IsRunning) {
+                    mpvVideo.Seek(step);
+                }
+                else if(videoPanel != null) {
+                    videoPanel.SeekRelative(step);
+                }
+            }
+            catch(Exception e) {
+                QTUtility2.MakeErrorLog(e, "Preview side button seek");
+            }
+        }
+
         protected override void WndProc(ref Message m) {
             const int WM_NCHITTEST = 0x0084;
+            const int WM_XBUTTONDOWN = 0x020B;
+            if(m.Msg == WM_XBUTTONDOWN) {
+                int button = (int)((m.WParam.ToInt64() >> 16) & 0xFFFF);
+                if(button == 1 || button == 2) {
+                    SideButtonSeek(button == 2);
+                    m.Result = IntPtr.Zero;
+                    return;
+                }
+            }
             const int WM_EXITSIZEMOVE = 0x0232;
             if(m.Msg == WM_NCHITTEST && isPdfPreviewActive) {
                 base.WndProc(ref m);
