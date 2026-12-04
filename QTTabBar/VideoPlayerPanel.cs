@@ -5,6 +5,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 
 namespace QTTabBarLib {
@@ -47,10 +48,21 @@ namespace QTTabBarLib {
         private bool uiEnabled = true;
         private int state; // 0 normal, 1 maximized, 2 fullscreen, 3 minimized
         private string path;
+        private readonly Button btnBack;
+        private readonly Button btnFwd;
+        private readonly Button btnPrev;
+        private readonly Button btnNext;
+        private readonly Button btnPin;
+        private readonly Button btnShot;
+        private bool pinOn;
+        private int stretchIndex;
+        private TimeSpan? loopA;
+        private TimeSpan? loopB;
 
         public Action OnClose;
         public Action<int> OnState;
         public Action OnDrag;
+        public Action<bool> OnPin;
 
         public static double ChromeHeight() {
             return BarHeight + (Config.Tips.VideoShowTitleBar ? TitleHeight : 0);
@@ -147,11 +159,17 @@ namespace QTTabBarLib {
             // ---- control bar ----
             controlBar = new Grid { Height = BarHeight, Background = new SolidColorBrush(Color.FromRgb(32, 32, 32)) };
             controlBar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto }); // play
+            controlBar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto }); // back
+            controlBar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto }); // forward
             controlBar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto }); // time
             controlBar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) }); // seek
+            controlBar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto }); // previous file
+            controlBar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto }); // next file
             controlBar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto }); // mute
             controlBar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(70) }); // volume
             controlBar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto }); // speed
+            controlBar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto }); // pin
+            controlBar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto }); // screenshot
             controlBar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto }); // fullscreen
             controlBar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto }); // more
             btnPlay = MakeButton("\u25B6", "Play / pause (Space)", delegate { TogglePlay(); });
@@ -211,20 +229,44 @@ namespace QTTabBarLib {
             btnSpeed.FontFamily = new FontFamily("Segoe UI");
             btnFull = MakeButton("\u26F6", "Fullscreen (F)", delegate { ToggleState(2); });
             btnMore = MakeButton("\u22EF", "More options", delegate { ShowMenu(); });
+            btnBack = MakeButton("\u2212" + Config.Tips.VideoSeekStep + "s", "Back " + Config.Tips.VideoSeekStep + " seconds (Left arrow)", delegate { SeekBy(-Math.Max(1, Config.Tips.VideoSeekStep)); });
+            btnBack.FontFamily = new FontFamily("Segoe UI");
+            btnBack.FontSize = 12;
+            btnBack.Width = 46;
+            btnFwd = MakeButton("+" + Config.Tips.VideoSeekStep + "s", "Forward " + Config.Tips.VideoSeekStep + " seconds (Right arrow)", delegate { SeekBy(Math.Max(1, Config.Tips.VideoSeekStep)); });
+            btnFwd.FontFamily = new FontFamily("Segoe UI");
+            btnFwd.FontSize = 12;
+            btnFwd.Width = 46;
+            btnPrev = MakeButton("\u23EE", "Previous file in this folder (Page Up)", delegate { NavigateFile(-1); });
+            btnNext = MakeButton("\u23ED", "Next file in this folder (Page Down)", delegate { NavigateFile(1); });
+            btnPin = MakeButton("\uD83D\uDCCC", "Keep this window on top (P)", delegate { TogglePin(); });
+            btnShot = MakeButton("\uD83D\uDCF7", "Save a picture of this frame (S)", delegate { SaveScreenshot(); });
             Grid.SetColumn(btnPlay, 0);
-            Grid.SetColumn(timeText, 1);
-            Grid.SetColumn(seek, 2);
-            Grid.SetColumn(btnMute, 3);
-            Grid.SetColumn(volume, 4);
-            Grid.SetColumn(btnSpeed, 5);
-            Grid.SetColumn(btnFull, 6);
-            Grid.SetColumn(btnMore, 7);
+            Grid.SetColumn(btnBack, 1);
+            Grid.SetColumn(btnFwd, 2);
+            Grid.SetColumn(timeText, 3);
+            Grid.SetColumn(seek, 4);
+            Grid.SetColumn(btnPrev, 5);
+            Grid.SetColumn(btnNext, 6);
+            Grid.SetColumn(btnMute, 7);
+            Grid.SetColumn(volume, 8);
+            Grid.SetColumn(btnSpeed, 9);
+            Grid.SetColumn(btnPin, 10);
+            Grid.SetColumn(btnShot, 11);
+            Grid.SetColumn(btnFull, 12);
+            Grid.SetColumn(btnMore, 13);
             controlBar.Children.Add(btnPlay);
+            controlBar.Children.Add(btnBack);
+            controlBar.Children.Add(btnFwd);
             controlBar.Children.Add(timeText);
             controlBar.Children.Add(seek);
+            controlBar.Children.Add(btnPrev);
+            controlBar.Children.Add(btnNext);
             controlBar.Children.Add(btnMute);
             controlBar.Children.Add(volume);
             controlBar.Children.Add(btnSpeed);
+            controlBar.Children.Add(btnPin);
+            controlBar.Children.Add(btnShot);
             controlBar.Children.Add(btnFull);
             controlBar.Children.Add(btnMore);
             Grid.SetRow(controlBar, 2);
@@ -237,6 +279,10 @@ namespace QTTabBarLib {
             timer = new DispatcherTimer();
             timer.Interval = TimeSpan.FromMilliseconds(500);
             timer.Tick += delegate {
+                // A-B loop: jump back to A when B is reached
+                if(loopA.HasValue && loopB.HasValue && media.Position >= loopB.Value) {
+                    media.Position = loopA.Value;
+                }
                 if(!dragSeek && media.NaturalDuration.HasTimeSpan) {
                     updatingSeek = true;
                     try {
@@ -337,6 +383,8 @@ namespace QTTabBarLib {
             updatingSeek = false;
             timeText.Text = "0:00 / 0:00";
             media.Stop();
+            loopA = null;
+            loopB = null;
             visibleNow = true;
             isPlaying = true;
             UpdatePlayGlyph();
@@ -477,6 +525,12 @@ namespace QTTabBarLib {
 
         private void OnPanelKeyDown(object sender, KeyEventArgs e) {
             double step = Math.Max(1, Config.Tips.VideoSeekStep);
+            // Shift + arrows step one frame
+            if((e.Key == Key.Left || e.Key == Key.Right) && (Keyboard.Modifiers & ModifierKeys.Shift) == ModifierKeys.Shift) {
+                StepFrame(e.Key == Key.Right ? 1 : -1);
+                e.Handled = true;
+                return;
+            }
             switch(e.Key) {
                 case Key.Space:
                     TogglePlay();
@@ -499,6 +553,27 @@ namespace QTTabBarLib {
                 case Key.F:
                     ToggleState(2);
                     break;
+                case Key.PageUp:
+                    NavigateFile(-1);
+                    break;
+                case Key.PageDown:
+                    NavigateFile(1);
+                    break;
+                case Key.P:
+                    TogglePin();
+                    break;
+                case Key.S:
+                    SaveScreenshot();
+                    break;
+                case Key.A:
+                    SetLoopA();
+                    break;
+                case Key.B:
+                    SetLoopB();
+                    break;
+                case Key.C:
+                    ClearLoop();
+                    break;
                 case Key.Escape:
                     if(state == 2 || state == 1) {
                         ToggleState(state);
@@ -511,6 +586,97 @@ namespace QTTabBarLib {
                     return;
             }
             e.Handled = true;
+        }
+
+        private void StepFrame(int direction) {
+            if(!media.NaturalDuration.HasTimeSpan) return;
+            double total = media.NaturalDuration.TimeSpan.TotalSeconds;
+            double target = media.Position.TotalSeconds + 0.033 * direction;
+            if(target < 0) target = 0;
+            if(target > total) target = total;
+            media.Position = TimeSpan.FromSeconds(target);
+            UpdateTime();
+        }
+
+        private void NavigateFile(int direction) {
+            try {
+                if(string.IsNullOrEmpty(path) || !File.Exists(path)) return;
+                string folder = Path.GetDirectoryName(path);
+                string ext = Path.GetExtension(path);
+                if(string.IsNullOrEmpty(folder) || string.IsNullOrEmpty(ext)) return;
+                string[] files = Directory.GetFiles(folder, "*" + ext);
+                if(files.Length < 2) return;
+                Array.Sort(files, StringComparer.OrdinalIgnoreCase);
+                int index = Array.FindIndex(files, f => string.Equals(f, path, StringComparison.OrdinalIgnoreCase));
+                if(index < 0) index = 0;
+                int next = (index + direction + files.Length) % files.Length;
+                Open(files[next], uiEnabled);
+            }
+            catch(Exception e) {
+                QTUtility2.MakeErrorLog(e, "VideoPlayerPanel navigate file");
+            }
+        }
+
+        private void TogglePin() {
+            pinOn = !pinOn;
+            btnPin.ToolTip = pinOn ? "Stop keeping this window on top (P)" : "Keep this window on top (P)";
+            if(OnPin != null) OnPin(pinOn);
+        }
+
+        private void SaveScreenshot() {
+            try {
+                if(string.IsNullOrEmpty(path) || !File.Exists(path)) return;
+                int w = (int)Math.Max(1.0, media.ActualWidth);
+                int h = (int)Math.Max(1.0, media.ActualHeight);
+                if(w < 2 || h < 2) { w = 640; h = 360; }
+                RenderTargetBitmap bmp = new RenderTargetBitmap(w, h, 96, 96, PixelFormats.Pbgra32);
+                bmp.Render(media);
+                PngBitmapEncoder encoder = new PngBitmapEncoder();
+                encoder.Frames.Add(BitmapFrame.Create(bmp));
+                string folder = Path.GetDirectoryName(path);
+                string name = Path.GetFileNameWithoutExtension(path) + " - " + DateTime.Now.ToString("yyyyMMdd-HHmmss") + ".png";
+                string target = Path.Combine(folder, name);
+                using(FileStream fs = File.Create(target)) {
+                    encoder.Save(fs);
+                }
+                titleText.Text = "Saved " + name;
+            }
+            catch(Exception e) {
+                QTUtility2.MakeErrorLog(e, "VideoPlayerPanel screenshot");
+                titleText.Text = "Could not save the picture";
+            }
+        }
+
+        private void SetLoopA() {
+            loopA = media.Position;
+            if(loopB.HasValue && loopB.Value <= loopA.Value) loopB = null;
+            titleText.Text = Path.GetFileName(path) + "  [A set]";
+        }
+
+        private void SetLoopB() {
+            if(!loopA.HasValue) loopA = TimeSpan.Zero;
+            loopB = media.Position;
+            if(loopB.Value <= loopA.Value) {
+                loopB = null;
+                titleText.Text = Path.GetFileName(path) + "  [B must be after A]";
+                return;
+            }
+            titleText.Text = Path.GetFileName(path) + "  [A-B loop]";
+        }
+
+        private void ClearLoop() {
+            loopA = null;
+            loopB = null;
+            titleText.Text = Path.GetFileName(path);
+        }
+
+        private static readonly Stretch[] StretchModes = { Stretch.Uniform, Stretch.UniformToFill, Stretch.Fill };
+
+        private void CycleStretch() {
+            stretchIndex = (stretchIndex + 1) % StretchModes.Length;
+            media.Stretch = StretchModes[stretchIndex];
+            string name = stretchIndex == 0 ? "fit" : (stretchIndex == 1 ? "fill and crop" : "stretch");
+            titleText.Text = Path.GetFileName(path) + "  [" + name + "]";
         }
 
         private static readonly int[] OffsetValues = { 0, 12, 24, 48, 96 };
@@ -631,6 +797,25 @@ namespace QTTabBarLib {
             };
             menu.Items.Add(plain);
 
+            menu.Items.Add(new Separator());
+            MenuItem setA = new MenuItem { Header = "Set loop start (A)" };
+            setA.Click += delegate { SetLoopA(); };
+            menu.Items.Add(setA);
+            MenuItem setB = new MenuItem { Header = "Set loop end (B)" };
+            setB.Click += delegate { SetLoopB(); };
+            menu.Items.Add(setB);
+            MenuItem clearAB = new MenuItem { Header = "Clear A-B loop (C)" };
+            clearAB.Click += delegate { ClearLoop(); };
+            menu.Items.Add(clearAB);
+            MenuItem aspect = new MenuItem { Header = "Aspect / zoom" };
+            aspect.Click += delegate { CycleStretch(); };
+            menu.Items.Add(aspect);
+            MenuItem shot = new MenuItem { Header = "Save a picture of this frame (S)" };
+            shot.Click += delegate { SaveScreenshot(); };
+            menu.Items.Add(shot);
+            MenuItem pin = new MenuItem { Header = "Keep on top (P)", IsCheckable = true, IsChecked = pinOn };
+            pin.Click += delegate { TogglePin(); pin.IsChecked = pinOn; };
+            menu.Items.Add(pin);
             menu.PlacementTarget = btnMore;
             menu.Placement = System.Windows.Controls.Primitives.PlacementMode.Top;
             menu.Opened += delegate { menuOpen = true; };

@@ -303,6 +303,16 @@ namespace QTTabBarLib {
         [System.Runtime.InteropServices.DllImport("user32.dll", EntryPoint = "SendMessageW")]
         private static extern IntPtr NativeSendMessage(IntPtr hWnd, int msg, IntPtr wParam, IntPtr lParam);
 
+        private void PlayerPin(bool on) {
+            try {
+                // -1 = HWND_TOPMOST, -2 = HWND_NOTOPMOST; keep position, size and activation
+                PInvoke.SetWindowPos(Handle, (IntPtr)(on ? -1 : -2), 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010);
+            }
+            catch(Exception e) {
+                QTUtility2.MakeErrorLog(e, "ThumbnailTooltipForm pin");
+            }
+        }
+
         private void PlayerDrag() {
             NativeReleaseCapture();
             NativeSendMessage(Handle, 0xA1, (IntPtr)2, IntPtr.Zero);
@@ -846,6 +856,7 @@ namespace QTTabBarLib {
             videoPanel.OnClose = PlayerClose;
             videoPanel.OnState = PlayerSetState;
             videoPanel.OnDrag = PlayerDrag;
+            videoPanel.OnPin = PlayerPin;
             videoHost.Child = videoPanel;
             videoHost.Visible = false;
             lblText = new Label();
