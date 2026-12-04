@@ -110,6 +110,9 @@ namespace QTTabBarLib {
         private PdfPreviewHost pdfHost;
         private bool isPdfPreviewActive = false;
         private bool pdfUnavailable = false;
+        private VideoPlayerPanel videoPanel;
+        private int playerState = 0;
+        private Rectangle playerRestoreBounds;
         private bool pdfBypassKeepAlive = false;
         private DateTime pdfGraceUntil = DateTime.MinValue;
         private System.Windows.Forms.Timer pdfPollTimer;
@@ -167,8 +170,10 @@ namespace QTTabBarLib {
         // (to scroll, zoom and search), so a hide request is deferred while the pointer is
         // over the viewer or has only just left it.
         private bool PdfShouldKeepAlive() {
-            if(!isPdfPreviewActive || !isShowing || pdfBypassKeepAlive) return false;
-            if(Bounds.Contains(Control.MousePosition)) {
+            bool interactive = isPdfPreviewActive || (isVideoPreviewActive && Config.Tips.VideoPlayerUi);
+            if(!interactive || !isShowing || pdfBypassKeepAlive) return false;
+            if(isVideoPreviewActive && Config.Tips.VideoStayOpen) return true;
+            if(PdfPointerInside()) {
                 pdfGraceUntil = DateTime.UtcNow.AddMilliseconds(900);
             }
             else if(pdfGraceUntil == DateTime.MinValue) {
@@ -186,12 +191,61 @@ namespace QTTabBarLib {
             return true;
         }
 
+        private bool PdfPointerInside() {
+            return Bounds.Contains(Control.MousePosition)
+                || (isVideoPreviewActive && videoPanel != null && videoPanel.IsBusy);
+        }
+
+        private void PlayerClose() {
+            fIsShownByKey = false;
+            pdfBypassKeepAlive = true;
+            try {
+                HideToolTip();
+            }
+            finally {
+                pdfBypassKeepAlive = false;
+            }
+        }
+
+        private void PlayerSetState(int newState) {
+            if(newState == playerState) return;
+            if(playerState == 0) {
+                playerRestoreBounds = Bounds;
+            }
+            Rectangle target;
+            if(newState == 0) {
+                target = playerRestoreBounds;
+            }
+            else if(newState == 1) {
+                target = Screen.FromRectangle(playerRestoreBounds).WorkingArea;
+            }
+            else if(newState == 2) {
+                target = Screen.FromRectangle(playerRestoreBounds).Bounds;
+            }
+            else {
+                target = new Rectangle(playerRestoreBounds.X, playerRestoreBounds.Y, playerRestoreBounds.Width, 40);
+            }
+            playerState = newState;
+            PInvoke.SetWindowPos(Handle, (IntPtr)(-1), target.X, target.Y, target.Width, target.Height, 0x10);
+        }
+
+        [System.Runtime.InteropServices.DllImport("user32.dll", EntryPoint = "ReleaseCapture")]
+        private static extern bool NativeReleaseCapture();
+
+        [System.Runtime.InteropServices.DllImport("user32.dll", EntryPoint = "SendMessageW")]
+        private static extern IntPtr NativeSendMessage(IntPtr hWnd, int msg, IntPtr wParam, IntPtr lParam);
+
+        private void PlayerDrag() {
+            NativeReleaseCapture();
+            NativeSendMessage(Handle, 0xA1, (IntPtr)2, IntPtr.Zero);
+        }
+
         private void PdfPollTick(object sender, EventArgs e) {
-            if(!isPdfPreviewActive || !isShowing) {
+            if(!(isPdfPreviewActive || (isVideoPreviewActive && Config.Tips.VideoPlayerUi)) || !isShowing) {
                 pdfPollTimer.Stop();
                 return;
             }
-            if(Bounds.Contains(Control.MousePosition)) {
+            if(PdfPointerInside()) {
                 pdfGraceUntil = DateTime.UtcNow.AddMilliseconds(900);
                 return;
             }
@@ -227,6 +281,7 @@ namespace QTTabBarLib {
             {
                 videoPlayer.Stop();
                 videoPlayer.Source = null;
+                videoPanel.OnHidden();
                 videoHost.Visible = false;
                 isVideoPreviewActive = false;
             }
@@ -292,12 +347,18 @@ namespace QTTabBarLib {
 
                 try
                 {
-                    int targetWidth = Config.Tips.PreviewMaxWidth;
-                    int targetHeight = Config.Tips.PreviewMaxHeight;
+                    bool ui = Config.Tips.VideoPlayerUi;
+                    int targetWidth = ui ? Math.Max(Config.Tips.PreviewMaxWidth, 640) : Config.Tips.PreviewMaxWidth;
+                    int targetHeight = ui ? Math.Max(Config.Tips.PreviewMaxHeight, 360) : Config.Tips.PreviewMaxHeight;
                     int displayWidth = targetWidth;
                     int displayHeight = targetHeight;
 
                     formSize = new Size(displayWidth + 8, displayHeight + 8);
+                    playerState = 0;
+                    if (ui)
+                    {
+                        formSize.Height += (int)Math.Ceiling(VideoPlayerPanel.ChromeHeight());
+                    }
 
                     SuspendLayout();
 
@@ -307,7 +368,7 @@ namespace QTTabBarLib {
                     videoHost.Dock = DockStyle.Fill;
                     videoHost.BringToFront();
 
-                    if (Config.Tips.ShowPreviewInfo)
+                    if (Config.Tips.ShowPreviewInfo && !ui)
                     {
                         lblInfo.Text = $"{Path.GetFileName(path)}\r\n{FormatSize(info.Length)}\r\n{info.LastWriteTime}";
                         lblInfo.Dock = DockStyle.Bottom;
@@ -316,12 +377,7 @@ namespace QTTabBarLib {
                         formSize.Height += lblInfo.Height > 0 ? lblInfo.Height : 50;
                     }
 
-                    videoPlayer.Volume = Math.Max(0.0, Math.Min(1.0, Config.Tips.PreviewVideoVolume));
-                    videoPlayer.LoadedBehavior = System.Windows.Controls.MediaState.Manual;
-                    videoPlayer.UnloadedBehavior = System.Windows.Controls.MediaState.Manual;
-                    videoPlayer.Stop();
-                    videoPlayer.Source = new Uri(path, UriKind.Absolute);
-                    videoPlayer.Play();
+                    videoPanel.Open(path, ui);
 
                     isVideoPreviewActive = true;
                     ResumeLayout(true); // ✅ 强制立即执行布局
@@ -695,7 +751,11 @@ namespace QTTabBarLib {
             videoHost = new ElementHost();
             videoHost.Dock = DockStyle.None;
             videoHost.BackColor = Color.Black;
-            videoHost.Child = videoPlayer;
+            videoPanel = new VideoPlayerPanel(videoPlayer);
+            videoPanel.OnClose = PlayerClose;
+            videoPanel.OnState = PlayerSetState;
+            videoPanel.OnDrag = PlayerDrag;
+            videoHost.Child = videoPanel;
             videoHost.Visible = false;
             lblText = new Label();
             lblInfo = new Label();
