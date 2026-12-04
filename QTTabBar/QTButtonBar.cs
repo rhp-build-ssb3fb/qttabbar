@@ -1,4 +1,4 @@
-//    This file is part of QTTabBar, a shell extension for Microsoft
+﻿//    This file is part of QTTabBar, a shell extension for Microsoft
 //    Windows Explorer.
 //    Copyright (C) 2007-2022  Quizo, Paul Accisano, indiff
 //
@@ -109,6 +109,10 @@ namespace QTTabBarLib {
         private Timer timerSearchBox_Rearrange;
         private Timer timerSerachBox_Search;
         private ToolStripClasses toolStrip;
+        // Bookmarks bar: a row of pinned folder buttons above the option buttons.
+        private ToolStrip bookmarksStrip;
+        private string bookmarksSignature;
+        private const int BOOKMARKS_BAR_HEIGHT = 26;
         // 在 QTButtonBar 类中添加字段
         private float _currentDpiScale = 1f;
 
@@ -136,7 +140,7 @@ namespace QTTabBarLib {
                     ? BARHEIGHT_LARGE_LARGE
                     : BARHEIGHT_LARGE_SMALL;
 
-                int scaledHeight = QTUtility.Scale(logicalHeight);
+                int scaledHeight = QTUtility.Scale(logicalHeight) + BookmarksBarHeight;
 
                 // 更新控件实际高度
                 Height = scaledHeight;
@@ -221,6 +225,22 @@ namespace QTTabBarLib {
         // 删除 _barHeightOverride 字段和 setter
         private static int BarHeight =>
             Config.BBar.LargeButtons ? BARHEIGHT_LARGE_LARGE : BARHEIGHT_LARGE_SMALL;
+
+        // Height of the bookmarks row, zero when nothing is pinned.
+        private static int BookmarksBarHeight {
+            get {
+                try {
+                    List<string> bookmarks = Config.Misc.Bookmarks;
+                    return (bookmarks != null && bookmarks.Count > 0) ? QTUtility.Scale(BOOKMARKS_BAR_HEIGHT) : 0;
+                }
+                catch {
+                    return 0;
+                }
+            }
+        }
+
+        // Whole band height: option buttons plus the bookmarks row above them.
+        private static int TotalBarHeight { get { return BarHeight + BookmarksBarHeight; } }
 
         private void CallBackSearchBox() {
             Explorer.Refresh();
@@ -423,7 +443,7 @@ namespace QTTabBarLib {
             {
                 Height = QTUtility.Scale(Config.BBar.LargeButtons
                        ? BARHEIGHT_LARGE_LARGE
-                       : BARHEIGHT_LARGE_SMALL);
+                       : BARHEIGHT_LARGE_SMALL) + BookmarksBarHeight;
 
                 // 从原始逻辑字体出发，只乘文本缩放（DPI 由 Font 单位自动处理）
                 if (_originalToolStripFont != null)
@@ -438,7 +458,7 @@ namespace QTTabBarLib {
                 }
             } else
             {
-               Height = Config.BBar.LargeButtons ? BARHEIGHT_LARGE_LARGE : BARHEIGHT_LARGE_SMALL;
+               Height = (Config.BBar.LargeButtons ? BARHEIGHT_LARGE_LARGE : BARHEIGHT_LARGE_SMALL) + BookmarksBarHeight;
                 //// ✅ 统一缩放按钮栏字体，所有按钮（含插件）文字大小一致
                 //float baseFontSize = toolStrip.Font.SizeInPoints;
                 //toolStrip.Font = new Font(toolStrip.Font.FontFamily,
@@ -625,6 +645,7 @@ namespace QTTabBarLib {
             if(tabBar != null && tabBar.rebarController != null) {
                 tabBar.rebarController.RefreshHeight();
             }
+            RefreshBookmarksBar();
             RefreshButtons();
             toolStrip.ResumeLayout();
             toolStrip.RaiseOnResize();
@@ -902,7 +923,7 @@ namespace QTTabBarLib {
         public override void GetBandInfo(uint dwBandID, uint dwViewMode, ref DESKBANDINFO dbi) {
             if((dbi.dwMask & DBIM.ACTUAL) != (0)) {
                 dbi.ptActual.X = Size.Width;
-                dbi.ptActual.Y = BarHeight;
+                dbi.ptActual.Y = TotalBarHeight;
             }
             if((dbi.dwMask & DBIM.INTEGRAL) != (0)) {
                 dbi.ptIntegral.X = -1;
@@ -910,11 +931,11 @@ namespace QTTabBarLib {
             }
             if((dbi.dwMask & DBIM.MAXSIZE) != (0)) {
                 dbi.ptMaxSize.X = -1;
-                dbi.ptMaxSize.Y = BarHeight;
+                dbi.ptMaxSize.Y = TotalBarHeight;
             }
             if((dbi.dwMask & DBIM.MINSIZE) != (0)) {
                 dbi.ptMinSize.X = MinSize.Width;
-                dbi.ptMinSize.Y = BarHeight;
+                dbi.ptMinSize.Y = TotalBarHeight;
             }
             if((dbi.dwMask & DBIM.MODEFLAGS) != (0)) {
                 dbi.dwModeFlags = DBIMF.NORMAL;
@@ -967,20 +988,31 @@ namespace QTTabBarLib {
             toolStrip.PreviewKeyDown += toolStrip_PreviewKeyDown;
             // toolStrip.OverflowButton.BackColor = Color.Pink;
             Controls.Add(toolStrip);
+
+            // Bookmarks bar: docked on top of the option buttons, hidden while nothing is pinned.
+            bookmarksStrip = new ToolStrip();
+            bookmarksStrip.Dock = DockStyle.Top;
+            bookmarksStrip.GripStyle = ToolStripGripStyle.Hidden;
+            bookmarksStrip.ImeMode = ImeMode.Disable;
+            bookmarksStrip.Renderer = new ToolbarRenderer();
+            bookmarksStrip.BackColor = Color.Transparent;
+            bookmarksStrip.ShowItemToolTips = true;
+            bookmarksStrip.Visible = false;
+            Controls.Add(bookmarksStrip);
             
 
             if (QTUtility.EnableDpiScaling)
             {
                 // ✅ 初始化时也应走 DPI 缩放，且不应有神秘的 +100
                 // 如果 +100 是为了预留空间，请用命名常量并注释原因
-                int initHeight = QTUtility.Scale(BarHeight);
+                int initHeight = QTUtility.Scale(BarHeight) + BookmarksBarHeight;
                 Height = initHeight;
                 MinSize = new Size(20, initHeight); 
             } else
             {
                 // 配置高度 BarHeight add by indiff 
-                Height = BarHeight + 100;
-                MinSize = new Size(20, BarHeight + 100);
+                Height = BarHeight + 100 + BookmarksBarHeight;
+                MinSize = new Size(20, BarHeight + 100 + BookmarksBarHeight);
             }
             toolStrip.ResumeLayout(false);
             ResumeLayout();
@@ -1906,7 +1938,112 @@ namespace QTTabBarLib {
             return true;
         }
 
+        private bool HasBookmarksChanged() {
+            List<string> bookmarks = Config.Misc.Bookmarks;
+            string signature = (bookmarks == null) ? string.Empty : string.Join("|", bookmarks.ToArray());
+            if(signature == bookmarksSignature) return false;
+            bookmarksSignature = signature;
+            return true;
+        }
+
+        // Rebuilds the bookmarks row from Config.Misc.Bookmarks. One button per pinned folder;
+        // click navigates the selected tab, right click unpins it.
+        private void RefreshBookmarksBar() {
+            if(bookmarksStrip == null) return;
+            try {
+                List<string> bookmarks = Config.Misc.Bookmarks;
+                bookmarksSignature = (bookmarks == null) ? string.Empty : string.Join("|", bookmarks.ToArray());
+                bool wasVisible = bookmarksStrip.Visible;
+                bookmarksStrip.SuspendLayout();
+                while(bookmarksStrip.Items.Count > 0) {
+                    bookmarksStrip.Items[0].Dispose();
+                }
+                if(bookmarks == null || bookmarks.Count == 0) {
+                    bookmarksStrip.Visible = false;
+                }
+                else {
+                    foreach(string path in bookmarks) {
+                        if(string.IsNullOrEmpty(path)) continue;
+                        ToolStripButton button = new ToolStripButton(GetBookmarkLabel(path));
+                        button.Tag = path;
+                        button.ToolTipText = path;
+                        button.DisplayStyle = ToolStripItemDisplayStyle.Text;
+                        button.AutoSize = true;
+                        button.Margin = new Padding(1, 1, 1, 1);
+                        button.Click += bookmarkButton_Click;
+                        button.MouseUp += bookmarkButton_MouseUp;
+                        bookmarksStrip.Items.Add(button);
+                    }
+                    bookmarksStrip.Visible = bookmarksStrip.Items.Count > 0;
+                }
+                bookmarksStrip.ResumeLayout();
+                if(wasVisible != bookmarksStrip.Visible) {
+                    int newHeight = TotalBarHeight;
+                    Height = newHeight;
+                    MinSize = new Size(20, newHeight);
+                    QTTabBarClass tabBar = InstanceManager.GetThreadTabBar();
+                    if(tabBar != null && tabBar.rebarController != null) {
+                        tabBar.rebarController.RefreshHeight();
+                    }
+                }
+            }
+            catch(Exception e) {
+                QTUtility2.MakeErrorLog(e, "RefreshBookmarksBar");
+            }
+        }
+
+        private static string GetBookmarkLabel(string path) {
+            if(string.IsNullOrEmpty(path)) return string.Empty;
+            string trimmed = path.TrimEnd('\\', '/');
+            string name = Path.GetFileName(trimmed);
+            return string.IsNullOrEmpty(name) ? path : name;
+        }
+
+        private void bookmarkButton_Click(object sender, EventArgs e) {
+            ToolStripItem item = sender as ToolStripItem;
+            if(item == null || item.Tag == null) return;
+            string path = item.Tag as string;
+            if(string.IsNullOrEmpty(path)) return;
+            NavigateToBookmark(path);
+        }
+
+        // Opens a pinned folder in the current tab, falling back to a new window.
+        private void NavigateToBookmark(string path) {
+            try {
+                QTTabBarClass tabBar = InstanceManager.GetThreadTabBar();
+                ShellBrowserEx browser = (tabBar == null) ? null : tabBar.GetShellBrowser();
+                if(browser != null) {
+                    using(IDLWrapper wrapper = new IDLWrapper(path)) {
+                        if(wrapper.Available) {
+                            browser.Navigate(wrapper);
+                            return;
+                        }
+                    }
+                }
+                System.Diagnostics.Process.Start(path);
+            }
+            catch(Exception e) {
+                QTUtility2.MakeErrorLog(e, "NavigateToBookmark");
+            }
+        }
+
+        private void bookmarkButton_MouseUp(object sender, MouseEventArgs e) {
+            if(e.Button != MouseButtons.Right) return;
+            ToolStripItem item = sender as ToolStripItem;
+            if(item == null || item.Tag == null) return;
+            string path = item.Tag as string;
+            if(string.IsNullOrEmpty(path)) return;
+            List<string> bookmarks = Config.Misc.Bookmarks;
+            if(bookmarks != null && bookmarks.RemoveAll(b => string.Equals(b, path, StringComparison.OrdinalIgnoreCase)) > 0) {
+                ConfigManager.WriteConfig();
+                RefreshBookmarksBar();
+            }
+        }
+
         internal bool RefreshButtons() {
+            if(HasBookmarksChanged()) {
+                RefreshBookmarksBar();
+            }
             if(NavDropDown != null && NavDropDown.Visible) {
                 NavDropDown.Close(ToolStripDropDownCloseReason.AppClicked);
             }
