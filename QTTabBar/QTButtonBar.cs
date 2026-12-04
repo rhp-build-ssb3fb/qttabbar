@@ -1,4 +1,4 @@
-﻿//    This file is part of QTTabBar, a shell extension for Microsoft
+//    This file is part of QTTabBar, a shell extension for Microsoft
 //    Windows Explorer.
 //    Copyright (C) 2007-2022  Quizo, Paul Accisano, indiff
 //
@@ -365,8 +365,9 @@ namespace QTTabBarLib {
                         ddmrRecentlyClosed.ItemClicked += dropDownButtons_DropDown_ItemClicked;
                         ddmrRecentlyClosed.Closed += dropDownButtons_DropDown_Closed;
                     }
+                    ddmrRecentlyClosed.ItemClicked += recentlyClosed_ItemClicked;
                     button.DropDown = ddmrRecentlyClosed;
-                    button.Enabled = StaticReg.ClosedTabHistoryList.Count > 0;
+                    button.Enabled = StaticReg.ClosedTabHistoryList.Count > 0 || StaticReg.ExecutedPathsList.Count > 0;
                     break;
 
                 case 5:
@@ -858,6 +859,19 @@ namespace QTTabBarLib {
             QTTabBarClass.SyncTaskBarMenu();
         }
 
+        // Recently opened files carry their path in Tag; folders go through the normal
+        // QMenuItem path. Opening a file here just starts it with its default handler.
+        private void recentlyClosed_ItemClicked(object sender, ToolStripItemClickedEventArgs e) {
+            string file = e.ClickedItem == null ? null : e.ClickedItem.Tag as string;
+            if(string.IsNullOrEmpty(file)) return;
+            try {
+                System.Diagnostics.Process.Start(file);
+            }
+            catch(Exception ex) {
+                QTUtility2.MakeErrorLog(ex, "Open recently used file");
+            }
+        }
+
         private void dropDownButtons_DropDownOpening(object sender, EventArgs e) {
             toolStrip.HideToolTip();
             ToolStripDropDownItem button = (ToolStripDropDownItem)sender;
@@ -873,7 +887,7 @@ namespace QTTabBarLib {
                     break;
 
                 case 4:
-                    MenuUtility.CreateUndoClosedItems(button);
+                    MenuUtility.CreateUndoClosedItems(button, true);
                     break;
 
                 case 5:

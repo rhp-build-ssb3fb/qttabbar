@@ -226,7 +226,7 @@ namespace QTTabBarLib {
         }
 
         // todo: check vs quizo's
-        public static List<ToolStripItem> CreateUndoClosedItems(ToolStripDropDownItem dropDownItem) {
+        public static List<ToolStripItem> CreateUndoClosedItems(ToolStripDropDownItem dropDownItem, bool includeFiles = false) {
             List<ToolStripItem> ret = new List<ToolStripItem>();
             string[] reversedLog = StaticReg.ClosedTabHistoryList.Reverse().ToArray();
             if(dropDownItem != null) {
@@ -252,8 +252,30 @@ namespace QTTabBarLib {
                     }
                 }
             }
-            else if(dropDownItem != null) {
+            else if(dropDownItem != null && (!includeFiles || StaticReg.ExecutedPathsList.Count == 0)) {
                 dropDownItem.Enabled = false;
+            }
+            // Recently opened files: QTTabBar only tracks closed tabs (folders), so the file
+            // half of the Recent Close menu comes from the recently executed paths list.
+            if(includeFiles && dropDownItem != null && StaticReg.ExecutedPathsList.Count > 0) {
+                dropDownItem.DropDownItems.Add(new ToolStripSeparator());
+                int shown = 0;
+                for(int i = StaticReg.ExecutedPathsList.Count - 1; i >= 0 && shown < 15; i--) {
+                    string file = StaticReg.ExecutedPathsList[i];
+                    if(string.IsNullOrEmpty(file)) continue;
+                    if(!QTUtility2.PathExists(file)) continue;
+                    ToolStripMenuItem fileItem = new ToolStripMenuItem(Path.GetFileName(file));
+                    fileItem.Tag = file;
+                    fileItem.ToolTipText = file;
+                    dropDownItem.DropDownItems.Add(fileItem);
+                    shown++;
+                }
+                if(shown > 0) {
+                    dropDownItem.Enabled = true;
+                }
+                else {
+                    dropDownItem.DropDownItems.RemoveAt(dropDownItem.DropDownItems.Count - 1);
+                }
             }
             return ret;
         }
