@@ -27,6 +27,7 @@ using System.Drawing.Imaging;
 using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
+using System.IO.Compression;
 using System.Text;
 using System.Windows.Forms;
 using System.Windows.Forms.Integration;
@@ -424,6 +425,9 @@ namespace QTTabBarLib {
             if(ExtIsZip(ext)) {
                 return CreateArchivePreview(path, ref formSize);
             }
+            if(ExtIsOffice(ext)) {
+                return CreateOfficePreview(path, ext, ref formSize);
+            }
 
             // ================= 新增：视频预览逻辑 =================
             // ================= 视频预览逻辑 =================
@@ -761,6 +765,10 @@ namespace QTTabBarLib {
             return ext == ".zip";
         }
 
+        private static bool ExtIsOffice(string ext) {
+            return ext == ".docx" || ext == ".pptx" || ext == ".xlsx";
+        }
+
         /// <summary>
         /// Plain-text rendering of a markdown file: headings, lists, quotes, rules and links are laid
         /// out so the preview reads like the document instead of showing the raw markers.
@@ -898,6 +906,10 @@ namespace QTTabBarLib {
                 QTUtility2.log("Preview archive rejected: no central directory");
                 return false;
             }
+            return ShowTextBlock(content, ref formSize);
+        }
+
+        private bool ShowTextBlock(string content, ref Size formSize) {
             Color normalColor = QTUtility.InNightMode ? Color.White : SystemColors.InfoText;
             lblText.ForeColor = normalColor;
             try {
@@ -905,7 +917,7 @@ namespace QTTabBarLib {
                 fFontAsigned = true;
             }
             catch(Exception e) {
-                QTUtility2.MakeErrorLog(e, "Preview archive font");
+                QTUtility2.MakeErrorLog(e, "Preview text block font");
                 fFontAsigned = false;
             }
             int num2 = 0x100;
@@ -928,9 +940,200 @@ namespace QTTabBarLib {
             return true;
         }
 
+        private const int OfficeTextLimit = 20000;
+
+        /// <summary>
+        /// Reads one entry out of a zip container. Office documents are zips of XML, so the same
+        /// reader that lists archives can pull out the document parts.
+        /// </summary>
+        private static byte[] ReadZipEntry(string path, string entryName, int maxBytes) {
+            using(FileStream fs = File.OpenRead(path)) {
+                long total = fs.Length;
+                if(total < 22) return null;
+                int readLen = (int)Math.Min(65536L, total);
+                byte[] tail = new byte[readLen];
+                fs.Seek(total - readLen, SeekOrigin.Begin);
+                int got = fs.Read(tail, 0, readLen);
+                if(got < 22) return null;
+                int eocd = -1;
+                for(int i = got - 22; i >= 0; i--) {
+                    if(tail[i] == 0x50 && tail[i + 1] == 0x4b && tail[i + 2] == 0x05 && tail[i + 3] == 0x06) {
+                        eocd = i;
+                        break;
+                    }
+                }
+                if(eocd < 0) return null;
+                int count = BitConverter.ToUInt16(tail, eocd + 10);
+                long cdOffset = BitConverter.ToUInt32(tail, eocd + 16);
+                fs.Seek(cdOffset, SeekOrigin.Begin);
+                byte[] head = new byte[46];
+                for(int i = 0; i < count; i++) {
+                    if(fs.Read(head, 0, 46) != 46) return null;
+                    if(!(head[0] == 0x50 && head[1] == 0x4b && head[2] == 0x01 && head[3] == 0x02)) return null;
+                    int method = BitConverter.ToUInt16(head, 10);
+                    long compSize = BitConverter.ToUInt32(head, 20);
+                    int nameLen = BitConverter.ToUInt16(head, 28);
+                    int extraLen = BitConverter.ToUInt16(head, 30);
+                    int commentLen = BitConverter.ToUInt16(head, 32);
+                    long localOffset = BitConverter.ToUInt32(head, 42);
+                    byte[] nameBytes = new byte[nameLen];
+                    if(fs.Read(nameBytes, 0, nameLen) != nameLen) return null;
+                    string name = Encoding.UTF8.GetString(nameBytes);
+                    fs.Seek(extraLen + commentLen, SeekOrigin.Current);
+                    if(!string.Equals(name, entryName, StringComparison.OrdinalIgnoreCase)) continue;
+                    if(compSize <= 0 || compSize > maxBytes) return null;
+                    fs.Seek(localOffset, SeekOrigin.Begin);
+                    byte[] local = new byte[30];
+                    if(fs.Read(local, 0, 30) != 30) return null;
+                    int lNameLen = BitConverter.ToUInt16(local, 26);
+                    int lExtraLen = BitConverter.ToUInt16(local, 28);
+                    fs.Seek(lNameLen + lExtraLen, SeekOrigin.Current);
+                    byte[] data = new byte[compSize];
+                    if(fs.Read(data, 0, (int)compSize) != (int)compSize) return null;
+                    if(method == 0) return data;
+                    using(MemoryStream input = new MemoryStream(data))
+                    using(DeflateStream inflate = new DeflateStream(input, CompressionMode.Decompress))
+                    using(MemoryStream output = new MemoryStream()) {
+                        inflate.CopyTo(output);
+                        return output.ToArray();
+                    }
+                }
+                return null;
+            }
+        }
+
+        private static string[] ListZipEntryNames(string path) {
+            byte[] tail = new byte[65536];
+            using(FileStream fs = File.OpenRead(path)) {
+                long total = fs.Length;
+                if(total < 22) return new string[0];
+                int read = (int)Math.Min(65536L, total);
+                fs.Seek(total - read, SeekOrigin.Begin);
+                int got = fs.Read(tail, 0, read);
+                if(got < 22) return new string[0];
+                int eocd = -1;
+                for(int i = got - 22; i >= 0; i--) {
+                    if(tail[i] == 0x50 && tail[i + 1] == 0x4b && tail[i + 2] == 0x05 && tail[i + 3] == 0x06) {
+                        eocd = i;
+                        break;
+                    }
+                }
+                if(eocd < 0) return new string[0];
+                int count = BitConverter.ToUInt16(tail, eocd + 10);
+                long cdOffset = BitConverter.ToUInt32(tail, eocd + 16);
+                fs.Seek(cdOffset, SeekOrigin.Begin);
+                byte[] head = new byte[46];
+                string[] names = new string[count];
+                int found = 0;
+                for(int i = 0; i < count && found < count; i++) {
+                    if(fs.Read(head, 0, 46) != 46) break;
+                    if(!(head[0] == 0x50 && head[1] == 0x4b && head[2] == 0x01 && head[3] == 0x02)) break;
+                    int nameLen = BitConverter.ToUInt16(head, 28);
+                    int extraLen = BitConverter.ToUInt16(head, 30);
+                    int commentLen = BitConverter.ToUInt16(head, 32);
+                    byte[] nameBytes = new byte[nameLen];
+                    if(fs.Read(nameBytes, 0, nameLen) != nameLen) break;
+                    names[found++] = Encoding.UTF8.GetString(nameBytes);
+                    fs.Seek(extraLen + commentLen, SeekOrigin.Current);
+                }
+                return names;
+            }
+        }
+
+        private static string StripXml(string xml, string paragraphBreak) {
+            if(xml == null) return string.Empty;
+            if(!string.IsNullOrEmpty(paragraphBreak)) {
+                xml = xml.Replace(paragraphBreak, "\n");
+            }
+            StringBuilder sb = new StringBuilder(xml.Length);
+            bool inTag = false;
+            for(int i = 0; i < xml.Length; i++) {
+                char c = xml[i];
+                if(c == '<') {
+                    inTag = true;
+                    continue;
+                }
+                if(c == '>') {
+                    inTag = false;
+                    continue;
+                }
+                if(!inTag) sb.Append(c);
+            }
+            string text = sb.ToString();
+            text = text.Replace("&amp;", "&").Replace("&lt;", "<").Replace("&gt;", ">").Replace("&quot;", "\"").Replace("&apos;", "'");
+            text = text.Replace("\r\n", "\n").Replace('\r', '\n');
+            while(text.Contains("\n\n\n")) {
+                text = text.Replace("\n\n\n", "\n\n");
+            }
+            text = text.Trim();
+            if(text.Length > OfficeTextLimit) {
+                text = text.Substring(0, OfficeTextLimit) + "\n... (preview truncated)";
+            }
+            return text;
+        }
+
+        private static string ExtractOfficeText(string path, string ext) {
+            StringBuilder sb = new StringBuilder();
+            if(ext == ".docx") {
+                byte[] part = ReadZipEntry(path, "word/document.xml", 8 * 1024 * 1024);
+                if(part == null) return null;
+                sb.Append(StripXml(Encoding.UTF8.GetString(part), "</w:p>"));
+            }
+            else if(ext == ".pptx") {
+                string[] names = ListZipEntryNames(path);
+                int slide = 0;
+                foreach(string name in names) {
+                    if(name == null) continue;
+                    if(!name.StartsWith("ppt/slides/slide", StringComparison.OrdinalIgnoreCase)) continue;
+                    if(!name.EndsWith(".xml", StringComparison.OrdinalIgnoreCase)) continue;
+                    slide++;
+                    byte[] part = ReadZipEntry(path, name, 4 * 1024 * 1024);
+                    if(part == null) continue;
+                    string text = StripXml(Encoding.UTF8.GetString(part), "</a:p>");
+                    if(text.Length == 0) continue;
+                    sb.AppendLine("Slide " + slide);
+                    sb.AppendLine(text);
+                    sb.AppendLine();
+                    if(sb.Length > OfficeTextLimit) break;
+                }
+            }
+            else if(ext == ".xlsx") {
+                byte[] shared = ReadZipEntry(path, "xl/sharedStrings.xml", 8 * 1024 * 1024);
+                if(shared != null) {
+                    string text = StripXml(Encoding.UTF8.GetString(shared).Replace("</si>", "</si>\n"), null);
+                    sb.AppendLine("Cells");
+                    sb.AppendLine();
+                    sb.AppendLine(text);
+                }
+                else {
+                    sb.AppendLine("No shared text in this workbook (numbers only, or an empty sheet).");
+                }
+            }
+            string result = sb.ToString().Trim();
+            if(result.Length > OfficeTextLimit) {
+                result = result.Substring(0, OfficeTextLimit) + "\n... (preview truncated)";
+            }
+            return result;
+        }
+
+        private bool CreateOfficePreview(string path, string ext, ref Size formSize) {
+            string content;
+            try {
+                content = ExtractOfficeText(path, ext);
+            }
+            catch(Exception e) {
+                QTUtility2.MakeErrorLog(e, "Preview office text");
+                return false;
+            }
+            if(string.IsNullOrEmpty(content)) {
+                content = "No readable text found in this document.";
+            }
+            return ShowTextBlock(content, ref formSize);
+        }
+
         public static bool ExtIsSupported(string ext)
         {
-            if (ExtIsPdf(ext) || ExtIsZip(ext) || ExtIsMarkdown(ext))
+            if (ExtIsPdf(ext) || ExtIsZip(ext) || ExtIsMarkdown(ext) || ExtIsOffice(ext))
             {
                 return true;
             }
