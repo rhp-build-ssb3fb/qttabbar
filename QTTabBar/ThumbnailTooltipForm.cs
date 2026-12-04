@@ -116,6 +116,10 @@ namespace QTTabBarLib {
         private static double _utf16UnexpectedNullPercent = 10;
         // 新增：记录当前是否正在预览视频，便于清理
         private bool isVideoPreviewActive = false;
+        // Native (out-of-process) video: mpv.exe draws into this plain panel. See MpvVideoHost.
+        private Panel mpvSurface;
+        private MpvVideoHost mpvVideo;
+        private bool isMpvPreviewActive;
 
         // PDF preview: WebView2 (Edge PDF viewer) hosted in this tooltip
         private PdfPreviewHost pdfHost;
@@ -368,6 +372,15 @@ namespace QTTabBarLib {
             rtbCode.Visible = false;
             Controls.Add(rtbCode);
 
+            // Video surface for the native player. It sits above the WPF host and stays empty
+            // unless mpv is actually playing, so the in-process player is untouched.
+            mpvSurface = new Panel();
+            mpvSurface.Visible = false;
+            mpvSurface.BackColor = Color.Black;
+            mpvSurface.Dock = DockStyle.None;
+            Controls.Add(mpvSurface);
+            Controls.SetChildIndex(mpvSurface, 0);
+
             // WebView2's loader has to be copied out of the assembly and loaded into the process
             // before the first PDF preview; doing it here, off the UI thread, keeps that cost
             // from landing on the first hover.
@@ -389,6 +402,21 @@ namespace QTTabBarLib {
         /// </summary>
         private void StopVideoPreview()
         {
+            if(isMpvPreviewActive)
+            {
+                try
+                {
+                    if(mpvVideo != null) mpvVideo.Stop();
+                    if(mpvSurface != null) mpvSurface.Visible = false;
+                }
+                catch(Exception e)
+                {
+                    QTUtility2.MakeErrorLog(e, "StopVideoPreview native");
+                }
+                isMpvPreviewActive = false;
+                isVideoPreviewActive = false;
+                return;
+            }
             if (!isVideoPreviewActive) return;
             try
             {
@@ -429,6 +457,9 @@ namespace QTTabBarLib {
 
             videoHost.Visible = false;
             videoHost.Dock = DockStyle.None;
+            if(mpvSurface != null) {
+                mpvSurface.Visible = false;
+            }
 
             lblText.Visible = false;
             lblText.Text = string.Empty;
@@ -585,6 +616,32 @@ namespace QTTabBarLib {
                 try
                 {
                     bool ui = Config.Tips.VideoPlayerUi;
+                    // Native player first: mpv decodes in its own process, so a heavy or broken
+                    // file cannot freeze Explorer. Falls through to the WPF player if it is not
+                    // installed or refuses to start.
+                    if(MpvVideoHost.Available)
+                    {
+                        int nativeWidth = Math.Max(Config.Tips.PreviewMaxWidth, 640);
+                        int nativeHeight = Math.Max(Config.Tips.PreviewMaxHeight, 360);
+                        formSize = new Size(nativeWidth + 8, nativeHeight + 8);
+                        playerState = 0;
+                        SuspendLayout();
+                        mpvSurface.Bounds = new Rectangle(0, 0, nativeWidth, nativeHeight);
+                        mpvSurface.Visible = true;
+                        mpvSurface.BringToFront();
+                        ResumeLayout(true);
+                        if(mpvVideo == null) mpvVideo = new MpvVideoHost();
+                        if(mpvVideo.Open(path, mpvSurface.Handle,
+                                Config.Tips.PreviewVideoVolume, Config.Tips.VideoStartMuted, Config.Tips.VideoSpeed))
+                        {
+                            isVideoPreviewActive = true;
+                            isMpvPreviewActive = true;
+                            QTUtility2.log("Preview video native path=" + path);
+                            return true;
+                        }
+                        mpvSurface.Visible = false;
+                        QTUtility2.log("Preview video falling back to WPF path=" + path);
+                    }
                     int targetWidth = ui ? Math.Max(Config.Tips.PreviewMaxWidth, 640) : Config.Tips.PreviewMaxWidth;
                     int targetHeight = ui ? Math.Max(Config.Tips.PreviewMaxHeight, 360) : Config.Tips.PreviewMaxHeight;
                     int displayWidth = targetWidth;
@@ -868,6 +925,14 @@ namespace QTTabBarLib {
 
         protected override void Dispose(bool disposing) {
             CancelDeferredPreview();
+            if(mpvVideo != null) {
+                try {
+                    mpvVideo.Dispose();
+                }
+                catch(Exception) {
+                }
+                mpvVideo = null;
+            }
             imageCacheStore.Clear();
             if(pdfPollTimer != null) { pdfPollTimer.Stop(); pdfPollTimer.Dispose(); pdfPollTimer = null; }
             if(pdfHost != null) { pdfHost.Dispose(); pdfHost = null; }
