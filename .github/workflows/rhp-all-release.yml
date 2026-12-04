@@ -107,36 +107,87 @@ jobs:
       - name: Build installer
         shell: pwsh
         run: .\Installer\Build-Installer.ps1 -Version $env:VERSION
+      - name: Build the optional mpv pack (7z)
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path "pack" | Out-Null
+          Copy-Item "QTTabBar\bin\Release\Media\mpv.exe" "pack\mpv.exe"
+          Copy-Item "QTTabBar\bin\Release\Media\mpv-LICENSE.txt" "pack\mpv-LICENSE.txt"
+          Copy-Item "QTTabBar\bin\Release\Media\mpv-NOTICE.txt" "pack\mpv-NOTICE.txt"
+          $readme = @(
+            "QTTabBar video player pack (mpv)",
+            "",
+            "The main QTTabBar installer no longer carries mpv, which is what made it 40+ MB.",
+            "Without this pack QTTabBar uses its built-in player: it plays video in the hover",
+            "preview but decodes inside Explorer, so a heavy or broken file can slow the window",
+            "down. With this pack the video plays in mpv, a separate program, and Explorer is",
+            "never blocked by the decoder.",
+            "",
+            "HOW TO INSTALL",
+            "1. Extract this archive (Windows 11 opens .7z by itself; otherwise use 7-Zip).",
+            "2. Copy mpv.exe, mpv-LICENSE.txt and mpv-NOTICE.txt into the QTTabBar folder's",
+            "   Media subfolder, normally:",
+            "   C:\ProgramData\QTTabBar\Media\",
+            "   Create the Media folder if it is not there. Copying there needs administrator",
+            "   rights.",
+            "3. Restart Explorer (or sign out and back in). QTTabBar finds mpv on its own.",
+            "",
+            "To go back to the built-in player, delete mpv.exe from that folder.",
+            "",
+            "mpv is free software under the GNU GPL version 2 or later; the licence text and",
+            "the source offer are inside this archive."
+          )
+          Set-Content -Path "pack\READ-ME-FIRST.txt" -Value $readme -Encoding UTF8
+          $sevenZip = "C:\Program Files\7-Zip\7z.exe"
+          if (-not (Test-Path $sevenZip)) { $sevenZip = "7z" }
+          & $sevenZip a -t7z -mx=9 -mmt=on "Installer\bin\Release\QTTabBar-mpv-pack-$env:VERSION.7z" ".\pack\*"
+          if ($LASTEXITCODE -ne 0) { throw "7z pack failed" }
+          Get-ChildItem "Installer\bin\Release" | Select-Object Name, Length
       - name: Publish release
         uses: softprops/action-gh-release@v3
         with:
           tag_name: rhp-all-164-v2
-          name: QTTabBar 1.6.4.21 - 7z/RAR listing and the rest of the queue
+          name: QTTabBar 1.6.4.21 - archives, bookmarks bar and the rest of the queue
           body: |
             Based on QTTabBar 1.6.4, keeping the sound fix, the PDF viewer, the native mpv player,
             the modern player controls and every preview format already shipped in 1.6.4.1-1.6.4.13.
 
             New in this build:
+            - Archives: ZIP, TAR, GZ, TGZ, 7z, RAR, BZ2 and XZ contents are listed inside the
+              preview. The 7z, RAR, BZ2 and XZ readers ship inside QTTabBar.dll (SharpCompress, MIT),
+              so there is nothing extra to install.
+            - Bookmarks bar: pinned folders show up as a row of buttons above the option buttons.
+              Click one to open that folder in the current tab, right click it to unpin. Pin and
+              unpin from Explorer's folder context menu as before.
+            - Folder preview: a folder inside the previewed folder lists its own contents on hover,
+              and you can walk into it and back out without leaving the preview.
+            - Preview pin: the pin button on the preview title bar keeps the preview open when the
+              mouse leaves; a click outside closes it. The pinned state is remembered.
+            - Player: the mouse side buttons (X1/X2) seek back and forward by the configured step.
             - Arabic / Hebrew text direction for previews: text, Markdown, Office text, code and
               archive listings, with an Automatic / Always LTR / Always RTL option.
             - PDF preview chrome: title bar with the file name, maximize/restore and close buttons,
               the size is remembered and clamped to the working area, and a default height option.
             - Folder preview: hovering a folder lists what is inside it (folders first, then files
               with sizes), with an item cap so a huge folder cannot stall the hover.
-            - Archives: ZIP, TAR, GZ and TGZ contents are listed. 7z, RAR, BZ2 and XZ show a short
-              note instead of a listing (they need an extra decompression library).
             - Any other file type can be previewed as text with one option.
             - Player: the mouse wheel seeks and Ctrl+wheel changes the volume; the controls still
               auto-hide and come back on hover.
             - "QTTabBar Preview on hover" in Explorer's folder context menu: a ticked on/off switch
               that also closes previews that are already open.
-            - Bookmarks: pin a folder from the context menu, unpin it, and jump to any pinned
-              folder from the same menu.
             - Recent Close: the button bar's recently closed list now also lists recently used
               files, not only closed folders.
             - Options dialog rows for all the new settings.
             - Installer compression switched to LZX, so the download is smaller than 1.6.4.13.
 
-            Includes Microsoft.Web.WebView2 SDK 1.0.2210.55 (BSD-3-Clause) and mpv (GPLv2-or-later)
-            as a separate program with its licence and source offer in Media\.
-          files: Installer\bin\Release\QTTabBar Setup ${{ env.VERSION }}.exe
+            This download is the main installer and no longer carries mpv, which is what keeps it
+            small. Video preview uses the built-in player until you add mpv: download
+            QTTabBar-mpv-pack-1.6.4.21.7z from this release, unpack it and copy mpv.exe into the
+            QTTabBar Media folder. The option bar's menu has a link to this page.
+
+            Includes Microsoft.Web.WebView2 SDK 1.0.2210.55 (BSD-3-Clause), SharpCompress (MIT,
+            licence and notice in the Media folder) and mpv (GPLv2-or-later) as a separate program
+            with its licence and source offer in the Media folder.
+          files: |
+            Installer\bin\Release\QTTabBar Setup ${{ env.VERSION }}.exe
+            Installer\bin\Release\QTTabBar-mpv-pack-${{ env.VERSION }}.7z
