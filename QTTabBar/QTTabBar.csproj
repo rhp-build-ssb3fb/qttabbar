@@ -164,6 +164,7 @@
     <Compile Include="Common\FolderTypes.cs" />
     <Compile Include="Common\IconReference.cs" />
     <Compile Include="PdfPreviewHost.cs" />
+    <Compile Include="VideoPlayerPanel.cs" />
     <Compile Include="Common\IKnownFolder.cs" />
     <Compile Include="Common\IShellProperty.cs" />
     <Compile Include="Common\KnownFolderHelper.cs" />

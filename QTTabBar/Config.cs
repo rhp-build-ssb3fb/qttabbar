@@ -454,6 +454,15 @@ namespace QTTabBarLib {
             public List<string> VideoExt { get; set; }
             public double PreviewVideoVolume { get; set; }
             public bool PreviewPdf { get; set; }
+            public bool VideoPlayerUi { get; set; }
+            public bool VideoLoop { get; set; }
+            public bool VideoStartMuted { get; set; }
+            public double VideoSpeed { get; set; }
+            public bool VideoAutoHideControls { get; set; }
+            public bool VideoStayOpen { get; set; }
+            public bool VideoShowTitleBar { get; set; }
+            public int VideoSeekStep { get; set; }
+            public bool VideoRememberVolume { get; set; }
             public List<string> DocumentExt { get; set; }
             public _Tips() {
                 /*ShowSubDirTips = true;
@@ -539,6 +548,15 @@ namespace QTTabBarLib {
                 VideoExt = ThumbnailTooltipForm.MakeDefaultVideoExts();
                 PreviewVideoVolume = 1.0;
                 PreviewPdf = true;
+                VideoPlayerUi = true;
+                VideoLoop = false;
+                VideoStartMuted = false;
+                VideoSpeed = 1.0;
+                VideoAutoHideControls = false;
+                VideoStayOpen = false;
+                VideoShowTitleBar = true;
+                VideoSeekStep = 5;
+                VideoRememberVolume = true;
             }
         }
 

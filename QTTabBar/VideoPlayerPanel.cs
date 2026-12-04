@@ -1,0 +1,527 @@
+using System;
+using System.Diagnostics;
+using System.IO;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Media;
+using System.Windows.Threading;
+
+namespace QTTabBarLib {
+    /// <summary>
+    /// Video preview player UI: title bar (file name, minimize / maximize / close), media area,
+    /// and a control bar (play/pause, time, seek bar, mute, volume, speed, fullscreen, options menu).
+    /// Pure WPF, built in code, hosted by the preview tooltip through an ElementHost.
+    /// </summary>
+    internal sealed class VideoPlayerPanel : Grid {
+        private const double TitleHeight = 30;
+        private const double BarHeight = 44;
+        private static readonly double[] Speeds = { 0.5, 0.75, 1.0, 1.25, 1.5, 2.0 };
+
+        private readonly MediaElement media;
+        private readonly Grid titleBar;
+        private readonly TextBlock titleText;
+        private readonly Button btnMin;
+        private readonly Button btnMax;
+        private readonly Button btnClose;
+        private readonly Grid controlBar;
+        private readonly Button btnPlay;
+        private readonly Button btnMute;
+        private readonly Button btnSpeed;
+        private readonly Button btnFull;
+        private readonly Button btnMore;
+        private readonly Slider seek;
+        private readonly Slider volume;
+        private readonly TextBlock timeText;
+        private readonly DispatcherTimer timer;
+        private bool updatingSeek;
+        private bool updatingVolume;
+        private bool dragSeek;
+        private bool isPlaying;
+        private bool dirty;
+        private bool menuOpen;
+        private bool mouseOver;
+        private bool uiEnabled = true;
+        private int state; // 0 normal, 1 maximized, 2 fullscreen, 3 minimized
+        private string path;
+
+        public Action OnClose;
+        public Action<int> OnState;
+        public Action OnDrag;
+
+        public static double ChromeHeight() {
+            return BarHeight + (Config.Tips.VideoShowTitleBar ? TitleHeight : 0);
+        }
+
+        public bool IsBusy {
+            get { return menuOpen || dragSeek; }
+        }
+
+        public int State {
+            get { return state; }
+        }
+
+        public VideoPlayerPanel(MediaElement element) {
+            media = element;
+            Background = Brushes.Black;
+            Focusable = true;
+            RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+            RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+
+            // ---- title bar ----
+            titleBar = new Grid { Height = TitleHeight, Background = new SolidColorBrush(Color.FromRgb(32, 32, 32)) };
+            titleBar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            titleBar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            titleBar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            titleBar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            titleText = new TextBlock {
+                Foreground = Brushes.White,
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(10, 0, 8, 0),
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                FontSize = 12
+            };
+            Grid.SetColumn(titleText, 0);
+            titleBar.Children.Add(titleText);
+            btnMin = MakeButton("\u2014", "Minimize (title bar only)", delegate { ToggleState(3); });
+            btnMax = MakeButton("\u2610", "Maximize", delegate { ToggleState(1); });
+            btnClose = MakeButton("\u2715", "Close", delegate { if(OnClose != null) OnClose(); });
+            Grid.SetColumn(btnMin, 1);
+            Grid.SetColumn(btnMax, 2);
+            Grid.SetColumn(btnClose, 3);
+            titleBar.Children.Add(btnMin);
+            titleBar.Children.Add(btnMax);
+            titleBar.Children.Add(btnClose);
+            titleBar.MouseLeftButtonDown += delegate(object s, MouseButtonEventArgs e) {
+                if(e.ClickCount == 2) {
+                    ToggleState(1);
+                }
+                else if(state == 0 && OnDrag != null) {
+                    OnDrag();
+                }
+            };
+            Grid.SetRow(titleBar, 0);
+            Children.Add(titleBar);
+
+            // ---- media ----
+            media.Stretch = Stretch.Uniform;
+            Grid.SetRow(media, 1);
+            Children.Add(media);
+            media.MouseLeftButtonDown += delegate(object s, MouseButtonEventArgs e) {
+                Focus();
+                TogglePlay();
+                if(e.ClickCount == 2) {
+                    TogglePlay();
+                    ToggleState(2);
+                }
+            };
+            media.MediaOpened += delegate {
+                if(media.NaturalDuration.HasTimeSpan) {
+                    seek.Maximum = Math.Max(0.1, media.NaturalDuration.TimeSpan.TotalSeconds);
+                }
+                UpdateTime();
+            };
+            media.MediaEnded += delegate {
+                if(Config.Tips.VideoLoop) {
+                    media.Position = TimeSpan.Zero;
+                    media.Play();
+                    isPlaying = true;
+                }
+                else {
+                    media.Pause();
+                    isPlaying = false;
+                }
+                UpdatePlayGlyph();
+            };
+
+            // ---- control bar ----
+            controlBar = new Grid { Height = BarHeight, Background = new SolidColorBrush(Color.FromRgb(32, 32, 32)) };
+            controlBar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto }); // play
+            controlBar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto }); // time
+            controlBar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) }); // seek
+            controlBar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto }); // mute
+            controlBar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(70) }); // volume
+            controlBar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto }); // speed
+            controlBar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto }); // fullscreen
+            controlBar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto }); // more
+            btnPlay = MakeButton("\u25B6", "Play / pause (Space)", delegate { TogglePlay(); });
+            timeText = new TextBlock {
+                Foreground = Brushes.White,
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(6, 0, 6, 0),
+                FontSize = 11,
+                Text = "0:00 / 0:00"
+            };
+            seek = new Slider {
+                Minimum = 0,
+                Maximum = 1,
+                IsMoveToPointEnabled = true,
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(4, 0, 4, 0),
+                Focusable = false
+            };
+            seek.ValueChanged += delegate {
+                if(!updatingSeek) {
+                    media.Position = TimeSpan.FromSeconds(seek.Value);
+                    UpdateTime();
+                }
+            };
+            seek.PreviewMouseLeftButtonDown += delegate { dragSeek = true; };
+            seek.PreviewMouseLeftButtonUp += delegate { dragSeek = false; };
+            seek.LostMouseCapture += delegate { dragSeek = false; };
+            btnMute = MakeButton("\uD83D\uDD0A", "Mute (M)", delegate { ToggleMute(); });
+            volume = new Slider {
+                Minimum = 0,
+                Maximum = 1,
+                IsMoveToPointEnabled = true,
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(2, 0, 8, 0),
+                Focusable = false
+            };
+            volume.ValueChanged += delegate {
+                if(updatingVolume) return;
+                media.Volume = volume.Value;
+                if(volume.Value > 0 && media.IsMuted) {
+                    media.IsMuted = false;
+                }
+                if(Config.Tips.VideoRememberVolume) {
+                    Config.Tips.PreviewVideoVolume = volume.Value;
+                    dirty = true;
+                }
+                UpdateMuteGlyph();
+            };
+            btnSpeed = MakeButton("1x", "Playback speed", delegate { CycleSpeed(); });
+            btnSpeed.Width = 44;
+            btnSpeed.FontFamily = new FontFamily("Segoe UI");
+            btnFull = MakeButton("\u26F6", "Fullscreen (F)", delegate { ToggleState(2); });
+            btnMore = MakeButton("\u22EF", "More options", delegate { ShowMenu(); });
+            Grid.SetColumn(btnPlay, 0);
+            Grid.SetColumn(timeText, 1);
+            Grid.SetColumn(seek, 2);
+            Grid.SetColumn(btnMute, 3);
+            Grid.SetColumn(volume, 4);
+            Grid.SetColumn(btnSpeed, 5);
+            Grid.SetColumn(btnFull, 6);
+            Grid.SetColumn(btnMore, 7);
+            controlBar.Children.Add(btnPlay);
+            controlBar.Children.Add(timeText);
+            controlBar.Children.Add(seek);
+            controlBar.Children.Add(btnMute);
+            controlBar.Children.Add(volume);
+            controlBar.Children.Add(btnSpeed);
+            controlBar.Children.Add(btnFull);
+            controlBar.Children.Add(btnMore);
+            Grid.SetRow(controlBar, 2);
+            Children.Add(controlBar);
+
+            MouseEnter += delegate { mouseOver = true; ApplyChrome(); };
+            MouseLeave += delegate { mouseOver = false; ApplyChrome(); };
+            KeyDown += OnPanelKeyDown;
+
+            timer = new DispatcherTimer();
+            timer.Interval = TimeSpan.FromMilliseconds(250);
+            timer.Tick += delegate {
+                if(!dragSeek && media.NaturalDuration.HasTimeSpan) {
+                    updatingSeek = true;
+                    try {
+                        seek.Value = Math.Min(seek.Maximum, media.Position.TotalSeconds);
+                    }
+                    finally {
+                        updatingSeek = false;
+                    }
+                }
+                UpdateTime();
+            };
+        }
+
+        private static Button MakeButton(string glyph, string tip, RoutedEventHandler click) {
+            Button b = new Button {
+                Content = glyph,
+                ToolTip = tip,
+                Width = 34,
+                Height = 28,
+                Foreground = Brushes.White,
+                Background = Brushes.Transparent,
+                BorderThickness = new Thickness(0),
+                FontFamily = new FontFamily("Segoe UI Symbol"),
+                FontSize = 14,
+                Focusable = false,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            b.Click += click;
+            return b;
+        }
+
+        public void Open(string filePath, bool ui) {
+            path = filePath;
+            uiEnabled = ui;
+            titleText.Text = Path.GetFileName(filePath);
+            media.LoadedBehavior = MediaState.Manual;
+            media.UnloadedBehavior = MediaState.Manual;
+            double vol = Math.Max(0.0, Math.Min(1.0, Config.Tips.PreviewVideoVolume));
+            media.Volume = vol;
+            media.IsMuted = ui && Config.Tips.VideoStartMuted;
+            media.SpeedRatio = ClampSpeed(Config.Tips.VideoSpeed);
+            updatingVolume = true;
+            volume.Value = vol;
+            updatingVolume = false;
+            btnSpeed.Content = FormatSpeed(media.SpeedRatio);
+            state = 0;
+            UpdateStateGlyphs();
+            UpdateMuteGlyph();
+            seek.Maximum = 1;
+            updatingSeek = true;
+            seek.Value = 0;
+            updatingSeek = false;
+            timeText.Text = "0:00 / 0:00";
+            media.Stop();
+            media.Source = new Uri(filePath, UriKind.Absolute);
+            media.Play();
+            isPlaying = true;
+            UpdatePlayGlyph();
+            timer.Start();
+            ApplyChrome();
+        }
+
+        public void OnHidden() {
+            timer.Stop();
+            menuOpen = false;
+            dragSeek = false;
+            if(dirty) {
+                dirty = false;
+                try {
+                    ConfigManager.WriteConfig();
+                }
+                catch(Exception e) {
+                    QTUtility2.MakeErrorLog(e, "VideoPlayerPanel save config");
+                }
+            }
+        }
+
+        public void SetState(int s) {
+            state = s;
+            UpdateStateGlyphs();
+        }
+
+        private void ToggleState(int target) {
+            if(titleBar.Visibility != Visibility.Visible && target == 3) return;
+            int next = state == target ? 0 : target;
+            if(OnState != null) {
+                OnState(next);
+            }
+            SetState(next);
+        }
+
+        private void UpdateStateGlyphs() {
+            btnMax.Content = state == 1 ? "\u2750" : "\u2610";
+            btnMax.ToolTip = state == 1 ? "Restore" : "Maximize";
+            btnFull.ToolTip = state == 2 ? "Exit fullscreen (Esc)" : "Fullscreen (F)";
+            btnMin.ToolTip = state == 3 ? "Restore" : "Minimize (title bar only)";
+        }
+
+        private void ApplyChrome() {
+            bool title = uiEnabled && Config.Tips.VideoShowTitleBar;
+            titleBar.Visibility = title ? Visibility.Visible : Visibility.Collapsed;
+            controlBar.Visibility = uiEnabled ? Visibility.Visible : Visibility.Collapsed;
+            bool show = !Config.Tips.VideoAutoHideControls || mouseOver || menuOpen || dragSeek || !isPlaying;
+            controlBar.Opacity = show ? 1.0 : 0.0;
+            controlBar.IsHitTestVisible = show;
+        }
+
+        private void TogglePlay() {
+            if(isPlaying) {
+                media.Pause();
+                isPlaying = false;
+            }
+            else {
+                if(media.NaturalDuration.HasTimeSpan && media.Position >= media.NaturalDuration.TimeSpan) {
+                    media.Position = TimeSpan.Zero;
+                }
+                media.Play();
+                isPlaying = true;
+            }
+            UpdatePlayGlyph();
+            ApplyChrome();
+        }
+
+        private void UpdatePlayGlyph() {
+            btnPlay.Content = isPlaying ? "\u23F8" : "\u25B6";
+        }
+
+        private void ToggleMute() {
+            media.IsMuted = !media.IsMuted;
+            UpdateMuteGlyph();
+        }
+
+        private void UpdateMuteGlyph() {
+            btnMute.Content = (media.IsMuted || media.Volume <= 0.0) ? "\uD83D\uDD07" : "\uD83D\uDD0A";
+        }
+
+        private static double ClampSpeed(double v) {
+            if(double.IsNaN(v) || v < 0.25) return 1.0;
+            if(v > 4.0) return 4.0;
+            return v;
+        }
+
+        private static string FormatSpeed(double v) {
+            return v.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture) + "x";
+        }
+
+        private void SetSpeed(double v) {
+            v = ClampSpeed(v);
+            media.SpeedRatio = v;
+            Config.Tips.VideoSpeed = v;
+            btnSpeed.Content = FormatSpeed(v);
+            dirty = true;
+        }
+
+        private void CycleSpeed() {
+            double cur = media.SpeedRatio;
+            double next = Speeds[0];
+            for(int i = 0; i < Speeds.Length; i++) {
+                if(Speeds[i] > cur + 0.001) {
+                    next = Speeds[i];
+                    break;
+                }
+            }
+            SetSpeed(next);
+        }
+
+        private static string FormatTime(TimeSpan t) {
+            if(t.TotalHours >= 1) {
+                return string.Format("{0}:{1:00}:{2:00}", (int)t.TotalHours, t.Minutes, t.Seconds);
+            }
+            return string.Format("{0}:{1:00}", t.Minutes, t.Seconds);
+        }
+
+        private void UpdateTime() {
+            TimeSpan total = media.NaturalDuration.HasTimeSpan ? media.NaturalDuration.TimeSpan : TimeSpan.Zero;
+            timeText.Text = FormatTime(media.Position) + " / " + FormatTime(total);
+        }
+
+        private void SeekBy(double seconds) {
+            double target = media.Position.TotalSeconds + seconds;
+            double max = media.NaturalDuration.HasTimeSpan ? media.NaturalDuration.TimeSpan.TotalSeconds : target;
+            media.Position = TimeSpan.FromSeconds(Math.Max(0.0, Math.Min(max, target)));
+            UpdateTime();
+        }
+
+        private void OnPanelKeyDown(object sender, KeyEventArgs e) {
+            double step = Math.Max(1, Config.Tips.VideoSeekStep);
+            switch(e.Key) {
+                case Key.Space:
+                    TogglePlay();
+                    break;
+                case Key.Left:
+                    SeekBy(-step);
+                    break;
+                case Key.Right:
+                    SeekBy(step);
+                    break;
+                case Key.Up:
+                    volume.Value = Math.Min(1.0, volume.Value + 0.05);
+                    break;
+                case Key.Down:
+                    volume.Value = Math.Max(0.0, volume.Value - 0.05);
+                    break;
+                case Key.M:
+                    ToggleMute();
+                    break;
+                case Key.F:
+                    ToggleState(2);
+                    break;
+                case Key.Escape:
+                    if(state == 2 || state == 1) {
+                        ToggleState(state);
+                    }
+                    else if(OnClose != null) {
+                        OnClose();
+                    }
+                    break;
+                default:
+                    return;
+            }
+            e.Handled = true;
+        }
+
+        private MenuItem CheckItem(string header, bool isChecked, Action<bool> apply) {
+            MenuItem item = new MenuItem { Header = header, IsCheckable = true, IsChecked = isChecked };
+            item.Click += delegate {
+                apply(item.IsChecked);
+                dirty = true;
+                ApplyChrome();
+            };
+            return item;
+        }
+
+        private void ShowMenu() {
+            ContextMenu menu = new ContextMenu();
+            menu.Items.Add(CheckItem("Loop", Config.Tips.VideoLoop, v => Config.Tips.VideoLoop = v));
+            menu.Items.Add(CheckItem("Start muted", Config.Tips.VideoStartMuted, v => Config.Tips.VideoStartMuted = v));
+            menu.Items.Add(CheckItem("Remember volume", Config.Tips.VideoRememberVolume, v => Config.Tips.VideoRememberVolume = v));
+            menu.Items.Add(CheckItem("Auto-hide controls", Config.Tips.VideoAutoHideControls, v => Config.Tips.VideoAutoHideControls = v));
+            menu.Items.Add(CheckItem("Show title bar", Config.Tips.VideoShowTitleBar, v => Config.Tips.VideoShowTitleBar = v));
+            menu.Items.Add(CheckItem("Keep open when pointer leaves", Config.Tips.VideoStayOpen, v => Config.Tips.VideoStayOpen = v));
+
+            MenuItem speedMenu = new MenuItem { Header = "Speed" };
+            foreach(double sp in Speeds) {
+                double speedValue = sp;
+                MenuItem it = new MenuItem {
+                    Header = FormatSpeed(sp),
+                    IsCheckable = true,
+                    IsChecked = Math.Abs(media.SpeedRatio - sp) < 0.001
+                };
+                it.Click += delegate { SetSpeed(speedValue); };
+                speedMenu.Items.Add(it);
+            }
+            menu.Items.Add(speedMenu);
+
+            MenuItem stepMenu = new MenuItem { Header = "Arrow-key seek step" };
+            foreach(int st in new[] { 5, 10, 30 }) {
+                int stepValue = st;
+                MenuItem it = new MenuItem {
+                    Header = st + " s",
+                    IsCheckable = true,
+                    IsChecked = Config.Tips.VideoSeekStep == st
+                };
+                it.Click += delegate { Config.Tips.VideoSeekStep = stepValue; dirty = true; };
+                stepMenu.Items.Add(it);
+            }
+            menu.Items.Add(stepMenu);
+            menu.Items.Add(new Separator());
+
+            MenuItem open = new MenuItem { Header = "Open in default player" };
+            open.Click += delegate {
+                try { Process.Start(new ProcessStartInfo(path) { UseShellExecute = true }); }
+                catch(Exception e) { QTUtility2.MakeErrorLog(e, "VideoPlayerPanel open"); }
+            };
+            menu.Items.Add(open);
+            MenuItem reveal = new MenuItem { Header = "Show in folder" };
+            reveal.Click += delegate {
+                try { Process.Start("explorer.exe", "/select,\"" + path + "\""); }
+                catch(Exception e) { QTUtility2.MakeErrorLog(e, "VideoPlayerPanel reveal"); }
+            };
+            menu.Items.Add(reveal);
+            MenuItem copy = new MenuItem { Header = "Copy file path" };
+            copy.Click += delegate {
+                try { Clipboard.SetText(path); }
+                catch(Exception e) { QTUtility2.MakeErrorLog(e, "VideoPlayerPanel copy"); }
+            };
+            menu.Items.Add(copy);
+            menu.Items.Add(new Separator());
+            MenuItem plain = new MenuItem { Header = "Use plain preview (no player bar) from next preview" };
+            plain.Click += delegate {
+                Config.Tips.VideoPlayerUi = false;
+                dirty = true;
+            };
+            menu.Items.Add(plain);
+
+            menu.PlacementTarget = btnMore;
+            menu.Placement = System.Windows.Controls.Primitives.PlacementMode.Top;
+            menu.Opened += delegate { menuOpen = true; };
+            menu.Closed += delegate { menuOpen = false; ApplyChrome(); };
+            menu.IsOpen = true;
+        }
+    }
+}
