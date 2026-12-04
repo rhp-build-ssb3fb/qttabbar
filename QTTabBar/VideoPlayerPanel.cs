@@ -275,6 +275,27 @@ namespace QTTabBarLib {
             MouseEnter += delegate { mouseOver = true; ApplyChrome(); };
             MouseLeave += delegate { mouseOver = false; ApplyChrome(); };
             KeyDown += OnPanelKeyDown;
+            // Wheel over the picture seeks; with Ctrl held it changes the volume instead, so a
+            // hover preview can be scrubbed without touching the buttons.
+            PreviewMouseWheel += delegate(object sender, MouseWheelEventArgs e) {
+                if(!visibleNow) return;
+                if((Keyboard.Modifiers & ModifierKeys.Control) != 0) {
+                    double next = media.Volume + (e.Delta > 0 ? 0.05 : -0.05);
+                    next = Math.Max(0.0, Math.Min(1.0, next));
+                    media.Volume = next;
+                    media.IsMuted = false;
+                    volume.Value = next * 100.0;
+                    Config.Tips.PreviewVideoVolume = next;
+                    dirty = true;
+                    UpdateMuteGlyph();
+                }
+                else {
+                    int step = Math.Max(1, Config.Tips.VideoSeekStep);
+                    SeekBy(e.Delta > 0 ? step : -step);
+                }
+                ApplyChrome();
+                e.Handled = true;
+            };
 
             timer = new DispatcherTimer();
             timer.Interval = TimeSpan.FromMilliseconds(500);
