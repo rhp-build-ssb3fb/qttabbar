@@ -897,6 +897,7 @@ namespace QTTabBarLib {
                         num2 = Math.Max((int)(num2 * (Config.Tips.PreviewFont.SizeInPoints / DefaultFont.Size)), 0x80);
                     }
                     formSize.Width = num2;
+                    ApplyDirection(lblText, content);
 
                     using (Graphics g = lblText.CreateGraphics())
                     {
@@ -1155,6 +1156,7 @@ namespace QTTabBarLib {
                 num2 = Math.Max((int)(num2 * (Config.Tips.PreviewFont.SizeInPoints / DefaultFont.Size)), 0x80);
             }
             formSize.Width = num2;
+            ApplyDirection(lblText, content);
             using(Graphics g = lblText.CreateGraphics()) {
                 SizeF sizeF = g.MeasureString(content, lblText.Font, num2);
                 formSize.Height = (sizeF.Height < 512f) ? (int)(sizeF.Height + 8f) : 0x200;
@@ -1168,6 +1170,68 @@ namespace QTTabBarLib {
             lblInfo.Dock = DockStyle.None;
             ResumeLayout(true);
             return true;
+        }
+
+        // ---- text direction (Arabic / Hebrew) --------------------------------------------
+        // The preview shows Arabic and Hebrew files, so every text surface has to choose a
+        // paragraph direction. 0 = auto (per document), 1 = force left-to-right, 2 = force
+        // right-to-left; the option lives in the preview settings.
+        private static bool ContainsRtl(string text) {
+            if(string.IsNullOrEmpty(text)) return false;
+            for(int i = 0; i < text.Length; i++) {
+                char c = text[i];
+                if((c >= 0x0590 && c <= 0x05FF) || (c >= 0x0600 && c <= 0x06FF)
+                    || (c >= 0x0700 && c <= 0x074F) || (c >= 0x0750 && c <= 0x077F)
+                    || (c >= 0x08A0 && c <= 0x08FF) || (c >= 0xFB1D && c <= 0xFDFF)
+                    || (c >= 0xFE70 && c <= 0xFEFF)) {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        private static int TextDirectionMode() {
+            try {
+                return Math.Max(0, Math.Min(2, Config.Tips.PreviewTextDirection));
+            }
+            catch(Exception) {
+                return 0;
+            }
+        }
+
+        private static bool IsRtlContent(string text) {
+            int mode = TextDirectionMode();
+            if(mode == 2) return true;
+            if(mode == 1) return false;
+            return ContainsRtl(text);
+        }
+
+        // Arabic and Hebrew need a family that carries the glyphs; the preview font keeps its
+        // size, but its family may be a code font with no Arabic coverage.
+        private static Font DirectionFont(Font current, bool rtl) {
+            if(!rtl || current == null) return current;
+            try {
+                if(string.Equals(current.FontFamily.Name, "Segoe UI", StringComparison.OrdinalIgnoreCase)) {
+                    return current;
+                }
+                return new Font("Segoe UI", current.SizeInPoints, current.Style);
+            }
+            catch(Exception) {
+                return current;
+            }
+        }
+
+        // Applies the chosen direction to a plain text surface.
+        private static void ApplyDirection(Label label, string content) {
+            bool rtl = IsRtlContent(content);
+            try {
+                label.RightToLeft = rtl ? RightToLeft.Yes : RightToLeft.No;
+                label.TextAlign = rtl ? ContentAlignment.TopRight : ContentAlignment.TopLeft;
+                label.Font = DirectionFont(label.Font, rtl);
+            }
+            catch(Exception e) {
+                QTUtility2.MakeErrorLog(e, "Preview text direction");
+            }
         }
 
         private const int OfficeTextLimit = 20000;
@@ -1416,6 +1480,9 @@ namespace QTTabBarLib {
             int half = (int)Math.Round(points * 2.0);
             if(half < 12) half = 12;
             rtf.Append("\\f0\\fs" + half + "\\cf1 ");
+            if(IsRtlContent(code)) {
+                rtf.Append("\\rtlpar ");
+            }
             int i = 0;
             bool inBlock = false;
             while(i < code.Length) {
@@ -1507,6 +1574,7 @@ namespace QTTabBarLib {
                 rtbCode.Bounds = new Rectangle(0, 0, formSize.Width, formSize.Height);
                 rtbCode.Dock = DockStyle.Fill;
                 rtbCode.Rtf = BuildCodeRtf(code, QTUtility.InNightMode, font.SizeInPoints);
+                rtbCode.RightToLeft = IsRtlContent(code) ? RightToLeft.Yes : RightToLeft.No;
                 rtbCode.Visible = true;
                 rtbCode.BringToFront();
                 lblInfo.Visible = false;

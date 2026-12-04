@@ -1,4 +1,4 @@
-﻿/* File Info 
+/* File Info 
  * Author:      indiff
  * CreateTime:  2021/1/5下午1:58:08 
  * LastEditor:  indiff
@@ -453,6 +453,8 @@ namespace QTTabBarLib {
             public List<string> ImageExt         { get; set; }
             public List<string> VideoExt { get; set; }
             public double PreviewVideoVolume { get; set; }
+            // 0 = auto (per document), 1 = force left-to-right, 2 = force right-to-left
+            public int PreviewTextDirection { get; set; }
             public bool PreviewPdf { get; set; }
             public bool VideoPlayerUi { get; set; }
             public bool VideoLoop { get; set; }
@@ -556,6 +558,7 @@ namespace QTTabBarLib {
                 ImageExt = ThumbnailTooltipForm.MakeDefaultImgExts();
                 VideoExt = ThumbnailTooltipForm.MakeDefaultVideoExts();
                 PreviewVideoVolume = 1.0;
+                PreviewTextDirection = 0;
                 PreviewPdf = true;
                 VideoPlayerUi = true;
                 VideoLoop = false;
