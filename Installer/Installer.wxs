@@ -50,7 +50,9 @@ Language="1033"
                  Compressed="yes"
                  Description="$(var.SkuName) $(var.VersionString)"
                  ReadOnly="yes"/>
-        <Media Id="1" Cabinet="$(var.SkuName).cab" EmbedCab="yes" />
+        <!-- LZX ("high") instead of the default mszip: mpv.exe is a 123 MB binary, so the
+             better compression is most of what keeps the download small. -->
+        <Media Id="1" Cabinet="$(var.SkuName).cab" EmbedCab="yes" CompressionLevel="high" />
 		    <!--<Icon Id="QTTabBar.ico" SourceFile="QTTabBar.ico"/>-->
         <WixVariable Id="WixUILicenseRtf" Value="!(loc.GPL_FILE)" />
 
