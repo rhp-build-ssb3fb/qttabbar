@@ -1,4 +1,4 @@
-﻿//    This file is part of QTTabBar, a shell extension for Microsoft
+//    This file is part of QTTabBar, a shell extension for Microsoft
 //    Windows Explorer.
 //    Copyright (C) 2007-2025  Quizo, Paul Accisano, indiff
 //
@@ -367,10 +367,21 @@ namespace QTTabBarLib {
             rtbCode.BackColor = QTUtility.InNightMode ? Color.FromArgb(30, 30, 30) : SystemColors.Info;
             rtbCode.Visible = false;
             Controls.Add(rtbCode);
+
+            // WebView2's loader has to be copied out of the assembly and loaded into the process
+            // before the first PDF preview; doing it here, off the UI thread, keeps that cost
+            // from landing on the first hover.
+            try {
+                PdfPreviewHost.WarmupAsync();
+            }
+            catch(Exception e) {
+                QTUtility2.MakeErrorLog(e, "Preview WebView2 warmup");
+            }
         }
 
         public void ClearCache() {
             imageCacheStore.Clear();
+            ClearPreviewCaches();
         }
 
         /// <summary>
@@ -431,6 +442,114 @@ namespace QTTabBarLib {
         }
 
 
+
+        // ---- preview cost control -------------------------------------------------------
+        // Explorer's UI thread runs this form's hover handler, so every file read, decode and
+        // parser call in here freezes the whole window. Keep repeat hovers off the disk with a
+        // small content cache, refuse absurdly large inputs, and let the heavy branches build
+        // after the hover handler has returned (see ShowDeferredToolTip).
+        private const long PreviewContentSizeLimit = 16L * 1024 * 1024;
+        private const long PreviewImageSizeLimit = 48L * 1024 * 1024;
+        private const int PreviewTextCacheLimit = 32;
+
+        private sealed class PreviewTextCacheEntry {
+            public long Length;
+            public DateTime Modified;
+            public string Text;
+            public bool LoadedAll;
+        }
+
+        private static readonly Dictionary<string, PreviewTextCacheEntry> previewTextCache =
+            new Dictionary<string, PreviewTextCacheEntry>(StringComparer.OrdinalIgnoreCase);
+        private static readonly object previewTextCacheLock = new object();
+
+        private static bool TryGetFileStamp(string path, out long length, out DateTime modified) {
+            length = 0L;
+            modified = DateTime.MinValue;
+            try {
+                FileInfo fi = new FileInfo(path);
+                if(!fi.Exists) return false;
+                length = fi.Length;
+                modified = fi.LastWriteTimeUtc;
+                return true;
+            }
+            catch(Exception) {
+                return false;
+            }
+        }
+
+        private static void StorePreviewText(string path, long length, DateTime modified, string text, bool loadedAll) {
+            lock(previewTextCacheLock) {
+                if(previewTextCache.Count >= PreviewTextCacheLimit) previewTextCache.Clear();
+                PreviewTextCacheEntry entry = new PreviewTextCacheEntry();
+                entry.Length = length;
+                entry.Modified = modified;
+                entry.Text = text;
+                entry.LoadedAll = loadedAll;
+                previewTextCache[path] = entry;
+            }
+        }
+
+        private static bool TryGetCachedPreviewText(string path, out long length, out DateTime modified,
+            out string text, out bool loadedAll) {
+            text = null;
+            loadedAll = true;
+            if(!TryGetFileStamp(path, out length, out modified)) return false;
+            lock(previewTextCacheLock) {
+                PreviewTextCacheEntry entry;
+                if(previewTextCache.TryGetValue(path, out entry)
+                    && entry.Length == length && entry.Modified == modified) {
+                    text = entry.Text;
+                    loadedAll = entry.LoadedAll;
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        // plain text and code keep the original reader, cached per file version
+        private static string GetCachedFileText(string path, out bool loadedAll) {
+            long length;
+            DateTime modified;
+            string text;
+            if(TryGetCachedPreviewText(path, out length, out modified, out text, out loadedAll)) {
+                return text;
+            }
+            bool all = false;
+            text = LoadTextFile3(path, out all);
+            StorePreviewText(path, length, modified, text, all);
+            loadedAll = all;
+            return text;
+        }
+
+        // office and archive documents: cache the derived text, not the container bytes
+        private static string GetCachedDerivedText(string path, Func<string> producer) {
+            long length;
+            DateTime modified;
+            string text;
+            bool loadedAll;
+            if(TryGetCachedPreviewText(path, out length, out modified, out text, out loadedAll)) {
+                return text;
+            }
+            text = producer();
+            StorePreviewText(path, length, modified, text, true);
+            return text;
+        }
+
+        private static bool IsOversizedForPreview(string path, long limit, string kind) {
+            long length;
+            DateTime modified;
+            if(!TryGetFileStamp(path, out length, out modified)) return false;
+            if(length <= limit) return false;
+            QTUtility2.log("Preview skipped (" + kind + " too large: " + length + " bytes) path=" + path);
+            return true;
+        }
+
+        public static void ClearPreviewCaches() {
+            lock(previewTextCacheLock) {
+                previewTextCache.Clear();
+            }
+        }
 
         private bool CreateThumbnail(string path, ref Size formSize) {
             // ✅ 关键修复：每次创建缩略图前，彻底重置所有控件状态
@@ -560,6 +679,7 @@ namespace QTTabBarLib {
 
                 if (!flag)
                 {
+                    if (IsOversizedForPreview(path, PreviewImageSizeLimit, "image")) return false;
                     try
                     {
                         ImageData data3;
@@ -677,7 +797,7 @@ namespace QTTabBarLib {
 
                     if (textFileInfo.Length > 0L)
                     {
-                        content = LoadTextFile3(path, out fLoadedAll);
+                        content = GetCachedFileText(path, out fLoadedAll);
                     }
                     else
                     {
@@ -747,6 +867,7 @@ namespace QTTabBarLib {
        
 
         protected override void Dispose(bool disposing) {
+            CancelDeferredPreview();
             imageCacheStore.Clear();
             if(pdfPollTimer != null) { pdfPollTimer.Stop(); pdfPollTimer.Dispose(); pdfPollTimer = null; }
             if(pdfHost != null) { pdfHost.Dispose(); pdfHost = null; }
@@ -927,9 +1048,10 @@ namespace QTTabBarLib {
         }
 
         private bool CreateArchivePreview(string path, ref Size formSize) {
+            if(IsOversizedForPreview(path, PreviewContentSizeLimit, "archive")) return false;
             string content;
             try {
-                content = ListArchive(path);
+                content = GetCachedDerivedText(path, delegate { return ListArchive(path); });
             }
             catch(Exception e) {
                 QTUtility2.MakeErrorLog(e, "Preview archive listing");
@@ -1150,9 +1272,10 @@ namespace QTTabBarLib {
         }
 
         private bool CreateOfficePreview(string path, string ext, ref Size formSize) {
+            if(IsOversizedForPreview(path, PreviewContentSizeLimit, "office")) return false;
             string content;
             try {
-                content = ExtractOfficeText(path, ext);
+                content = GetCachedDerivedText(path, delegate { return ExtractOfficeText(path, ext); });
             }
             catch(Exception e) {
                 QTUtility2.MakeErrorLog(e, "Preview office text");
@@ -1286,9 +1409,10 @@ namespace QTTabBarLib {
         }
 
         private bool CreateCodePreview(string path, string ext, ref Size formSize) {
+            if(IsOversizedForPreview(path, PreviewContentSizeLimit, "code")) return false;
             try {
                 bool loadedAll;
-                string code = LoadTextFile3(path, out loadedAll);
+                string code = GetCachedFileText(path, out loadedAll);
                 if(code == null) return false;
                 Font font = Config.Tips.PreviewFont;
                 int lines = 0;
@@ -2626,20 +2750,89 @@ namespace QTTabBarLib {
             }
         }
 
+        // Video, PDF, Office, archive and code previews start heavyweight machinery (WPF's
+        // ElementHost, WebView2, zip/XML readers). Building that inside the hover handler
+        // blocks Explorer's UI thread for the whole build, which is the freeze the user sees.
+        // The frame is shown at once and the content is built on the next message-loop turn,
+        // so the window keeps painting and input keeps flowing while it loads.
+        private static bool ExtIsHeavyPreview(string ext) {
+            return ExtIsPdf(ext) || ExtIsVideo(ext) || ExtIsOffice(ext) || ExtIsZip(ext) || ExtIsCode(ext);
+        }
+
+        private string deferredPath;
+        private Point deferredPoint;
+        private int deferredGeneration;
+
+        private void CancelDeferredPreview() {
+            deferredGeneration++;
+            deferredPath = null;
+        }
+
         public bool ShowToolTip(string path, Point pnt) {
+            string ext = Path.GetExtension(path).ToLower();
+            if(ExtIsHeavyPreview(ext)) {
+                return ShowDeferredToolTip(path, pnt);
+            }
+            CancelDeferredPreview();
             Size formSize = new Size(0x100, 0x80);
             if(!CreateThumbnail(path, ref formSize)) {
                 return false;
             }
+            ShowFrame(formSize, pnt, true);
+            return true;
+        }
+
+        private bool ShowDeferredToolTip(string path, Point pnt) {
+            deferredPath = path;
+            deferredPoint = pnt;
+            int generation = ++deferredGeneration;
+            ResetAllPreviewControls();
+            ShowFrame(new Size(0x168, 0xc8), pnt, true);
+            if(!IsHandleCreated) return false;
+            try {
+                BeginInvoke(new MethodInvoker(delegate { BuildDeferredPreview(generation); }));
+            }
+            catch(Exception e) {
+                QTUtility2.MakeErrorLog(e, "Preview defer");
+                return false;
+            }
+            return true;
+        }
+
+        private void BuildDeferredPreview(int generation) {
+            if(IsDisposed || generation != deferredGeneration || !isShowing) return;
+            string path = deferredPath;
+            if(string.IsNullOrEmpty(path)) return;
+            DateTime started = DateTime.UtcNow;
+            Size formSize = new Size(0x100, 0x80);
+            bool built = false;
+            try {
+                built = CreateThumbnail(path, ref formSize);
+            }
+            catch(Exception e) {
+                QTUtility2.MakeErrorLog(e, "Preview deferred build");
+            }
+            QTUtility2.log("Preview deferred build " + (int)(DateTime.UtcNow - started).TotalMilliseconds
+                + "ms ok=" + built + " path=" + path);
+            if(IsDisposed || generation != deferredGeneration || !isShowing) return;
+            if(!built) {
+                HideToolTip();
+                return;
+            }
+            ShowFrame(formSize, deferredPoint, false);
+        }
+
+        // placement and show, shared by the immediate and the deferred path
+        private void ShowFrame(Size formSize, Point pnt, bool raiseVisibleChanged) {
             Point customPos;
             if(TryGetCustomPlacement(formSize, pnt, out customPos)) {
                 isShowing = true;
                 PInvoke.SetWindowPos(Handle, (IntPtr)(-1), customPos.X, customPos.Y, formSize.Width, formSize.Height, 0x10);
                 PInvoke.ShowWindow(Handle, 4);
-                if(ThumbnailVisibleChanged != null) {
+                if(raiseVisibleChanged && ThumbnailVisibleChanged != null) {
                     ThumbnailVisibleChanged(this, new QEventArgs(ArrowDirection.Up));
                 }
-                return true;
+                return;
             }
             Rectangle workingArea = Screen.FromPoint(pnt).WorkingArea;
             int num = ((formSize.Width + pnt.X) - workingArea.Right) + 8;
@@ -2674,13 +2867,13 @@ namespace QTTabBarLib {
             isShowing = true;
             PInvoke.SetWindowPos(Handle, (IntPtr)(-1), pnt.X + 0x18, pnt.Y + 0x10, formSize.Width, formSize.Height, 0x10);
             PInvoke.ShowWindow(Handle, 4);
-            if(ThumbnailVisibleChanged != null) {
+            if(raiseVisibleChanged && ThumbnailVisibleChanged != null) {
                 ThumbnailVisibleChanged(this, new QEventArgs(ArrowDirection.Up));
             }
-            return true;
         }
 
         public bool ShowToolTip(string path, Rectangle rctMenuItem) {
+            CancelDeferredPreview();
             Size formSize = new Size(0x100, 0x80);
             if(!CreateThumbnail(path, ref formSize)) {
                 return false;

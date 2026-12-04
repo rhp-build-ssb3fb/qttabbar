@@ -19,6 +19,46 @@ namespace QTTabBarLib {
         private bool coreReady;
         private bool failed;
         private static bool loaderPrepared;
+        private static bool loaderStarting;
+        private static readonly object loaderLock = new object();
+
+        // Copying the loader out of the assembly and calling LoadLibrary costs real time on the
+        // first PDF preview. Start it early on a worker thread so the first hover does not pay
+        // for it on Explorer's UI thread.
+        public static void WarmupAsync() {
+            lock(loaderLock) {
+                if(loaderPrepared || loaderStarting) return;
+                loaderStarting = true;
+            }
+            try {
+                System.Threading.ThreadPool.QueueUserWorkItem(delegate {
+                    try {
+                        EnsureLoader();
+                    }
+                    catch(Exception e) {
+                        QTUtility2.MakeErrorLog(e, "PdfPreviewHost loader warmup");
+                    }
+                    finally {
+                        lock(loaderLock) {
+                            loaderStarting = false;
+                        }
+                    }
+                });
+            }
+            catch(Exception e) {
+                lock(loaderLock) {
+                    loaderStarting = false;
+                }
+                QTUtility2.MakeErrorLog(e, "PdfPreviewHost loader warmup queue");
+            }
+        }
+
+        private static void EnsureLoader() {
+            lock(loaderLock) {
+                if(loaderPrepared) return;
+                PrepareLoader();
+            }
+        }
 
         public PdfPreviewHost(Control parent) {
             this.parent = parent;
@@ -65,7 +105,7 @@ namespace QTTabBarLib {
         }
 
         private bool Create() {
-            PrepareLoader();
+            EnsureLoader();
             string version = null;
             try {
                 version = CoreWebView2Environment.GetAvailableBrowserVersionString();
