@@ -452,6 +452,7 @@ namespace QTTabBarLib {
             public List<string> TextExt          { get; set; }
             public List<string> ImageExt         { get; set; }
             public List<string> VideoExt { get; set; }
+            public double PreviewVideoVolume { get; set; }
             public List<string> DocumentExt { get; set; }
             public _Tips() {
                 /*ShowSubDirTips = true;
@@ -535,6 +536,7 @@ namespace QTTabBarLib {
                 // 配置默认的图像扩展名
                 ImageExt = ThumbnailTooltipForm.MakeDefaultImgExts();
                 VideoExt = ThumbnailTooltipForm.MakeDefaultVideoExts();
+                PreviewVideoVolume = 1.0;
             }
         }
 

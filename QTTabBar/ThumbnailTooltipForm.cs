@@ -211,7 +211,7 @@ namespace QTTabBarLib {
                         formSize.Height += lblInfo.Height > 0 ? lblInfo.Height : 50;
                     }
 
-                    videoPlayer.Volume = 0.0;
+                    videoPlayer.Volume = Math.Max(0.0, Math.Min(1.0, Config.Tips.PreviewVideoVolume));
                     videoPlayer.LoadedBehavior = System.Windows.Controls.MediaState.Manual;
                     videoPlayer.UnloadedBehavior = System.Windows.Controls.MediaState.Manual;
                     videoPlayer.Stop();
