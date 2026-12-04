@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Drawing;
 using System.IO;
 using System.Reflection;
@@ -20,6 +20,7 @@ namespace QTTabBarLib {
         private Label titleLabel;
         private Button btnMax;
         private Button btnPin;
+        private ToolTip titleTip;
         private Button btnClose;
         private string pendingUri;
         private bool coreReady;
@@ -164,7 +165,8 @@ namespace QTTabBarLib {
             btnClose = MakeTitleButton("\u2715", delegate { if(CloseRequested != null) CloseRequested(); });
             btnMax = MakeTitleButton("\u2610", delegate { if(ToggleMaximize != null) ToggleMaximize(); });
             btnPin = MakeTitleButton("\u2606", delegate { if(TogglePin != null) TogglePin(); });
-            btnPin.ToolTipText = "Keep this preview open (click outside to close)";
+            if(titleTip == null) titleTip = new ToolTip();
+            titleTip.SetToolTip(btnPin, "Keep this preview open (click outside to close)");
             titleBar.Controls.Add(btnClose);
             titleBar.Controls.Add(btnMax);
             titleBar.Controls.Add(btnPin);
