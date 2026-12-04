@@ -1277,7 +1277,7 @@ namespace QTTabBarLib {
             bool rtl = IsRtlContent(content);
             try {
                 label.RightToLeft = rtl ? RightToLeft.Yes : RightToLeft.No;
-                label.TextAlign = rtl ? ContentAlignment.TopRight : ContentAlignment.TopLeft;
+                label.TextAlign = rtl ? System.Drawing.ContentAlignment.TopRight : System.Drawing.ContentAlignment.TopLeft;
                 label.Font = DirectionFont(label.Font, rtl);
             }
             catch(Exception e) {
