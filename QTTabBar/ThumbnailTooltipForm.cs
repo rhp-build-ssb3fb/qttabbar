@@ -1264,6 +1264,43 @@ namespace QTTabBarLib {
             }
         }
 
+        // 7z, RAR, BZ2 and XZ come from SharpCompress (MIT), which is embedded in QTTabBar.dll
+        // and loaded by the AssemblyResolve hook in QTUtility - no extra file is installed.
+        private static string ListCompressedArchive(string path, string archiveExt) {
+            try {
+                using(SharpCompress.Archives.IArchive archive = SharpCompress.Archives.ArchiveFactory.Open(path)) {
+                    StringBuilder sb = new StringBuilder();
+                    int total = 0;
+                    int shown = 0;
+                    foreach(SharpCompress.Archives.IArchiveEntry entry in archive.Entries) {
+                        if(entry.IsDirectory) continue;
+                        total++;
+                        if(shown < 400) {
+                            long size = 0;
+                            try {
+                                size = entry.Size;
+                            }
+                            catch {
+                            }
+                            sb.AppendLine(entry.Key + "   " + FormatSize(size));
+                            shown++;
+                        }
+                    }
+                    if(total == 0) return null;
+                    StringBuilder head = new StringBuilder();
+                    head.AppendLine(archiveExt.Substring(1).ToUpper() + " archive: " + total + " entries");
+                    head.AppendLine();
+                    head.Append(sb);
+                    if(total > shown) head.AppendLine("... " + (total - shown) + " more entries");
+                    return head.ToString();
+                }
+            }
+            catch(Exception e) {
+                QTUtility2.MakeErrorLog(e, "Preview archive listing " + archiveExt);
+                return null;
+            }
+        }
+
         private static string ListArchive(string path) {
             string archiveExt = Path.GetExtension(path).ToLower();
             if(archiveExt == ".tar") {
@@ -1281,9 +1318,7 @@ namespace QTTabBarLib {
                 return ListGzipArchive(path);
             }
             if(archiveExt == ".7z" || archiveExt == ".rar" || archiveExt == ".bz2" || archiveExt == ".xz") {
-                return archiveExt.Substring(1).ToUpper() + " archive: " + Path.GetFileName(path)
-                    + "\r\n\r\nThis build lists ZIP, TAR and GZ archives only.\r\n"
-                    + "Open it with 7-Zip or WinRAR to see what is inside.";
+                return ListCompressedArchive(path, archiveExt);
             }
             byte[] tail = new byte[65536];
             using(FileStream fs = File.OpenRead(path)) {
