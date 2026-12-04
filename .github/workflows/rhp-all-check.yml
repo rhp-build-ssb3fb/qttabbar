@@ -39,4 +39,4 @@ jobs:
       # VS2010 toolset (v100) and cannot build on a current runner. Those are built by
       # Installer/Build-Installer.ps1 in its own way for the real installer.
       - name: Compile QTTabBar (fast check)
-        run: msbuild QTTabBar\QTTabBar.csproj /p:Configuration=Release /p:Platform=AnyCPU /v:minimal /nologo
+        run: msbuild QTTabBar\QTTabBar.csproj /p:Configuration=Release "/p:SolutionDir=${{ github.workspace }}\" /nologo /v:minimal
