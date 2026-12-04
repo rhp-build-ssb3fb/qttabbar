@@ -56,6 +56,7 @@ namespace QTTabBarLib {
         private int maxHeight = Config.Tips.PreviewMaxHeight;
         private int maxWidth = Config.Tips.PreviewMaxWidth;
         private PictureBox pictureBox1;
+        private RichTextBox rtbCode;
         // Image preview zoom / pan (1.6.4.5)
         private Bitmap imageZoomSource;
         private Bitmap imageZoomBuffer;
@@ -355,6 +356,17 @@ namespace QTTabBarLib {
             pictureBox1.MouseUp += PictureZoomMouseUp;
             pictureBox1.DoubleClick += PictureZoomDoubleClick;
             pictureBox1.MouseWheel += PictureZoomWheel;
+
+            rtbCode = new RichTextBox();
+            rtbCode.ReadOnly = true;
+            rtbCode.BorderStyle = BorderStyle.None;
+            rtbCode.WordWrap = false;
+            rtbCode.DetectUrls = false;
+            rtbCode.TabStop = false;
+            rtbCode.ScrollBars = RichTextBoxScrollBars.Vertical;
+            rtbCode.BackColor = QTUtility.InNightMode ? Color.FromArgb(30, 30, 30) : SystemColors.Info;
+            rtbCode.Visible = false;
+            Controls.Add(rtbCode);
         }
 
         public void ClearCache() {
@@ -396,6 +408,11 @@ namespace QTTabBarLib {
             // 统一隐藏所有预览载体
             ReleaseImageZoom();
             pictureBox1.Visible = false;
+            if(rtbCode != null) {
+                rtbCode.Visible = false;
+                rtbCode.Dock = DockStyle.None;
+                rtbCode.Rtf = string.Empty;
+            }
             pictureBox1.Image = null;
             pictureBox1.Dock = DockStyle.None; // 解除 Dock 避免布局干扰
 
@@ -427,6 +444,9 @@ namespace QTTabBarLib {
             }
             if(ExtIsOffice(ext)) {
                 return CreateOfficePreview(path, ext, ref formSize);
+            }
+            if(ExtIsCode(ext)) {
+                return CreateCodePreview(path, ext, ref formSize);
             }
 
             // ================= 新增：视频预览逻辑 =================
@@ -767,6 +787,19 @@ namespace QTTabBarLib {
 
         private static bool ExtIsOffice(string ext) {
             return ext == ".docx" || ext == ".pptx" || ext == ".xlsx";
+        }
+
+        private static bool ExtIsCode(string ext) {
+            switch(ext) {
+                case ".cs": case ".js": case ".ts": case ".jsx": case ".tsx": case ".json":
+                case ".xml": case ".html": case ".htm": case ".css": case ".scss":
+                case ".py": case ".java": case ".c": case ".h": case ".cpp": case ".hpp":
+                case ".csx": case ".go": case ".rs": case ".rb": case ".php": case ".sql":
+                case ".ps1": case ".psm1": case ".bat": case ".cmd": case ".sh": case ".yml":
+                case ".yaml": case ".vb": case ".lua": case ".pl": case ".r":
+                    return true;
+            }
+            return false;
         }
 
         /// <summary>
@@ -1131,9 +1164,166 @@ namespace QTTabBarLib {
             return ShowTextBlock(content, ref formSize);
         }
 
+        private static readonly string[] CodeKeywords = {
+            "abstract","as","async","await","base","bool","break","byte","case","catch","char","class","const",
+            "continue","default","delegate","do","double","else","enum","event","explicit","extern","false",
+            "finally","fixed","float","for","foreach","function","get","goto","if","implicit","in","int",
+            "interface","internal","is","let","lock","long","namespace","new","null","object","operator","out",
+            "override","params","private","protected","public","readonly","ref","return","sbyte","sealed","set",
+            "short","sizeof","stackalloc","static","string","struct","switch","this","throw","true","try",
+            "typeof","uint","ulong","unchecked","unsafe","ushort","using","var","virtual","void","volatile",
+            "while","yield","def","elif","except","lambda","None","True","False","and","or","not","pass",
+            "raise","with","print","import","from","export","extends","implements","instanceof","new","super",
+            "select","update","insert","delete","where","join","group","order","by","limit","create","table",
+            "begin","end","then","procedure","declare","set"
+        };
+
+        private static bool IsKeyword(string word) {
+            for(int i = 0; i < CodeKeywords.Length; i++) {
+                if(string.Equals(CodeKeywords[i], word, StringComparison.Ordinal)) return true;
+            }
+            return false;
+        }
+
+        private static string RtfEscape(string text) {
+            StringBuilder sb = new StringBuilder(text.Length + 8);
+            foreach(char c in text) {
+                switch(c) {
+                    case '\\': sb.Append("\\\\"); break;
+                    case '{': sb.Append("\\{"); break;
+                    case '}': sb.Append("\\}"); break;
+                    case '\t': sb.Append("\\tab "); break;
+                    default:
+                        if(c < 128) sb.Append(c);
+                        else sb.Append("\\u" + ((int)c) + "?");
+                        break;
+                }
+            }
+            return sb.ToString();
+        }
+
+        /// <summary>
+        /// Turns source code into RTF with comments, strings, keywords and numbers coloured. This is a
+        /// small tokenizer written for the preview, not a full parser: it never changes the text.
+        /// </summary>
+        private static string BuildCodeRtf(string code, bool night, float points) {
+            string normal = night ? "\\red255\\green255\\blue255" : "\\red0\\green0\\blue0";
+            string comment = night ? "\\red106\\green153\\blue85" : "\\red0\\green128\\blue0";
+            string strColor = night ? "\\red206\\green145\\blue120" : "\\red163\\green21\\blue21";
+            string keyword = night ? "\\red86\\green156\\blue214" : "\\red0\\green0\\blue255";
+            string number = night ? "\\red181\\green206\\blue168" : "\\red128\\green0\\blue128";
+            StringBuilder rtf = new StringBuilder(code.Length * 2 + 512);
+            rtf.Append("{\\rtf1\\ansi\\deff0{\\fonttbl{\\f0 Consolas;}}");
+            rtf.Append("{\\colortbl;" + normal + ";" + comment + ";" + strColor + ";" + keyword + ";" + number + ";}");
+            int half = (int)Math.Round(points * 2.0);
+            if(half < 12) half = 12;
+            rtf.Append("\\f0\\fs" + half + "\\cf1 ");
+            int i = 0;
+            bool inBlock = false;
+            while(i < code.Length) {
+                char c = code[i];
+                if(c == '\r') { i++; continue; }
+                if(c == '\n') { rtf.Append("\\par\n"); i++; continue; }
+                if(inBlock) {
+                    int end = code.IndexOf("*/", i, StringComparison.Ordinal);
+                    string part = end < 0 ? code.Substring(i) : code.Substring(i, end - i + 2);
+                    rtf.Append("\\cf2 " + RtfEscape(part) + "\\cf1 ");
+                    i += part.Length;
+                    if(end >= 0) inBlock = false;
+                    continue;
+                }
+                if(c == '/' && i + 1 < code.Length && code[i + 1] == '/') {
+                    rtf.Append("\\cf2 " + RtfEscape(code.Substring(i)) + "\\cf1 ");
+                    i = code.Length;
+                    break;
+                }
+                if(c == '/' && i + 1 < code.Length && code[i + 1] == '*') {
+                    inBlock = true;
+                    continue;
+                }
+                if(c == '#' && (i == 0 || char.IsWhiteSpace(code[i - 1]))) {
+                    rtf.Append("\\cf2 " + RtfEscape(code.Substring(i)) + "\\cf1 ");
+                    i = code.Length;
+                    break;
+                }
+                if(c == '"' || c == '\'') {
+                    int j = i + 1;
+                    while(j < code.Length && code[j] != c && code[j] != '\n') {
+                        if(code[j] == '\\') j++;
+                        j++;
+                    }
+                    if(j < code.Length && code[j] == c) j++;
+                    rtf.Append("\\cf3 " + RtfEscape(code.Substring(i, Math.Min(j, code.Length) - i)) + "\\cf1 ");
+                    i = j;
+                    continue;
+                }
+                if(char.IsDigit(c)) {
+                    int j = i;
+                    while(j < code.Length && (char.IsDigit(code[j]) || code[j] == '.' || code[j] == 'x' ||
+                          (code[j] >= 'a' && code[j] <= 'f') || (code[j] >= 'A' && code[j] <= 'F'))) j++;
+                    rtf.Append("\\cf5 " + RtfEscape(code.Substring(i, j - i)) + "\\cf1 ");
+                    i = j;
+                    continue;
+                }
+                if(char.IsLetter(c) || c == '_') {
+                    int j = i;
+                    while(j < code.Length && (char.IsLetterOrDigit(code[j]) || code[j] == '_')) j++;
+                    string word = code.Substring(i, j - i);
+                    if(IsKeyword(word)) {
+                        rtf.Append("\\cf4 " + RtfEscape(word) + "\\cf1 ");
+                    }
+                    else {
+                        rtf.Append(RtfEscape(word));
+                    }
+                    i = j;
+                    continue;
+                }
+                rtf.Append(RtfEscape(c.ToString()));
+                i++;
+            }
+            rtf.Append("}");
+            return rtf.ToString();
+        }
+
+        private bool CreateCodePreview(string path, string ext, ref Size formSize) {
+            try {
+                bool loadedAll;
+                string code = LoadTextFile3(path, out loadedAll);
+                if(code == null) return false;
+                Font font = Config.Tips.PreviewFont;
+                int lines = 0;
+                int longest = 0;
+                foreach(string line in code.Replace("\r\n", "\n").Split('\n')) {
+                    lines++;
+                    if(line.Length > longest) longest = line.Length;
+                }
+                using(Graphics g = lblText.CreateGraphics()) {
+                    SizeF one = g.MeasureString("W", font);
+                    int width = (int)Math.Min(900, Math.Max(320, (longest + 2) * (one.Width * 0.62f)));
+                    int lineHeight = (int)Math.Ceiling(one.Height);
+                    int height = Math.Min(560, Math.Max(80, lines * lineHeight + 12));
+                    formSize = new Size(width, height);
+                }
+                SuspendLayout();
+                rtbCode.Bounds = new Rectangle(0, 0, formSize.Width, formSize.Height);
+                rtbCode.Dock = DockStyle.Fill;
+                rtbCode.Rtf = BuildCodeRtf(code, QTUtility.InNightMode, font.SizeInPoints);
+                rtbCode.Visible = true;
+                rtbCode.BringToFront();
+                lblInfo.Visible = false;
+                lblInfo.Dock = DockStyle.None;
+                ResumeLayout(true);
+                return true;
+            }
+            catch(Exception e) {
+                QTUtility2.MakeErrorLog(e, "Preview code");
+                return false;
+            }
+        }
+
         public static bool ExtIsSupported(string ext)
         {
-            if (ExtIsPdf(ext) || ExtIsZip(ext) || ExtIsMarkdown(ext) || ExtIsOffice(ext))
+            if (ExtIsPdf(ext) || ExtIsZip(ext) || ExtIsMarkdown(ext) || ExtIsOffice(ext) || ExtIsCode(ext))
             {
                 return true;
             }
